@@ -23,7 +23,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug, Default)]
 pub struct WifiInfo {
-    pub guid: GUID,
+    pub id: GUID, // interface GUID
     pub alias: String,       // e.g. "Wi-Fi": the name netsh wants
     pub description: String, // e.g. "Intel(R) Wi-Fi 6E AX211 160MHz"
     pub connected: bool,
@@ -82,7 +82,7 @@ pub fn primary() -> Option<WifiInfo> {
         let mut found: Vec<WifiInfo> = Vec::new();
         for it in items {
             let mut info = WifiInfo {
-                guid: it.InterfaceGuid,
+                id: it.InterfaceGuid,
                 alias: alias_for(&it.InterfaceGuid),
                 description: wide_to_string(&it.strInterfaceDescription),
                 connected: it.isState == wlan_interface_state_connected,

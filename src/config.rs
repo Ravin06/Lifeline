@@ -28,6 +28,10 @@ pub struct Config {
     pub adapter_reset_every: u32,
     /// Show Windows notifications when the connection drops or comes back.
     pub notifications: bool,
+    /// Linux only: where the web dashboard listens. Keep it on 127.0.0.1 and
+    /// reach it with `ssh -L` or `tailscale serve`, or set "0.0.0.0:7878"
+    /// to expose it on every interface.
+    pub dashboard_addr: String,
 }
 
 impl Default for Config {
@@ -42,6 +46,7 @@ impl Default for Config {
             check_tailscale: true,
             adapter_reset_every: 3,
             notifications: true,
+            dashboard_addr: "127.0.0.1:7878".into(),
         }
     }
 }
@@ -59,15 +64,33 @@ const HEADER: &str = "\
 # check_tailscale           also check that Tailscale's control server is reachable
 # adapter_reset_every       every Nth attempt also restarts the adapter (needs admin; 0 = never)
 # notifications             show Windows notifications
+# dashboard_addr            Linux: where the web dashboard listens (default 127.0.0.1:7878)
 
 ";
 
+/// Where config, log and state live.
+///  * Windows: %LOCALAPPDATA%\Lifeline
+///  * Linux:   $LIFELINE_DIR, else /var/lib/lifeline as root, else
+///             $XDG_STATE_HOME/lifeline (~/.local/state/lifeline)
 pub fn data_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
+    #[cfg(windows)]
+    let dir = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("APPDATA"))
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("Lifeline");
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Lifeline");
+    #[cfg(not(windows))]
+    let dir = if let Some(d) = std::env::var_os("LIFELINE_DIR") {
+        PathBuf::from(d)
+    } else if crate::sys::is_admin() {
+        PathBuf::from("/var/lib/lifeline")
+    } else {
+        std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+            .unwrap_or_else(std::env::temp_dir)
+            .join("lifeline")
+    };
     let _ = std::fs::create_dir_all(&dir);
     dir
 }

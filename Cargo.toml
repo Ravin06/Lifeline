@@ -1,8 +1,8 @@
 [package]
 name = "lifeline"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
-description = "Lifeline - a tray watchdog that keeps your Windows PC's internet (and Tailscale) alive"
+description = "Lifeline - a network watchdog that keeps your machine online (and on Tailscale)"
 build = "build.rs"
 
 [profile.release]
@@ -14,12 +14,15 @@ panic = "abort"
 
 [dependencies]
 chrono = "0.4.46"
-ico = "0.6.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+toml = "1.2.3"
+
+# Windows: tray app, WebView2 window, Win32/WinRT APIs
+[target.'cfg(windows)'.dependencies]
+ico = "0.6.0"
 tao = "0.38.0"
 tauri-winrt-notification = "0.8.1"
-toml = "1.2.3"
 tray-icon = "0.28.0"
 windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security", "Win32_System_Com", "Win32_UI_Shell", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_NetworkManagement_WiFi", "Win32_Networking_WinSock", "Devices_Radios", "Foundation", "Foundation_Collections"] }
 winreg = "0.56.0"

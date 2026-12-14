@@ -1,9 +1,11 @@
-// Bridge between the Rust app and this UI.
+// Bridge between the Rust app and this UI. Three transports:
 //
-// Rust pushes state with `window.__lifelineUpdate(state)` (and seeds
-// `window.__LIFELINE_STATE__` before the page loads). The UI sends commands
-// with `window.ipc.postMessage(JSON)`. Opened in a plain browser (no
-// `window.ipc`), the UI runs a demo with simulated data instead.
+//  * Windows app window: Rust pushes state with `window.__lifelineUpdate(state)`
+//    (seeded via `window.__LIFELINE_STATE__`), and the UI sends commands with
+//    `window.ipc.postMessage(JSON)`.
+//  * Linux web dashboard: the server inlines `__LIFELINE_HTTP__` and the state.
+//    The UI polls `api/state` and POSTs commands to `api/cmd`.
+//  * Anything else (e.g. `pnpm dev`): a demo with simulated data.
 
 import { useEffect, useState } from "react"
 
@@ -53,6 +55,9 @@ export interface State {
   settings: Settings
   autostart: boolean
   admin: boolean
+  platform?: "windows" | "linux"
+  host?: string
+  dataDir?: string
 }
 
 export type Command =
@@ -70,14 +75,32 @@ declare global {
     ipc?: { postMessage: (msg: string) => void }
     __LIFELINE_STATE__?: State
     __lifelineUpdate?: (s: State) => void
+    __LIFELINE_HTTP__?: boolean
   }
 }
 
-export const isDemo = typeof window !== "undefined" && !window.ipc
+const isHttp = typeof window !== "undefined" && !!window.__LIFELINE_HTTP__
+export const isDemo = typeof window !== "undefined" && !window.ipc && !isHttp
+
+async function poll() {
+  try {
+    const r = await fetch("api/state", { cache: "no-store" })
+    if (r.ok) window.__lifelineUpdate?.(await r.json())
+  } catch {
+    /* daemon restarting: try again on the next tick */
+  }
+}
 
 export function send(c: Command) {
   if (window.ipc) window.ipc.postMessage(JSON.stringify(c))
-  else demo.handle(c)
+  else if (isHttp) {
+    if (c.cmd === "ready") return
+    fetch("api/cmd", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Lifeline": "1" },
+      body: JSON.stringify(c),
+    }).then(() => setTimeout(poll, 400))
+  } else demo.handle(c)
 }
 
 export function useLifeline(): State {
@@ -85,6 +108,10 @@ export function useLifeline(): State {
   useEffect(() => {
     window.__lifelineUpdate = (s) => setState(s)
     if (isDemo) return demo.start(setState)
+    if (isHttp) {
+      const id = setInterval(poll, 2000)
+      return () => clearInterval(id)
+    }
     send({ cmd: "ready" })
     return () => {
       window.__lifelineUpdate = undefined
@@ -131,7 +158,7 @@ const demo = (() => {
     ev(26 * 60, "info", "Lifeline started. Checking every 15s."),
   ]
   let s: State = {
-    version: "1.1.0",
+    version: "1.2.0",
     mood: "online",
     headline: "Online · 14 ms",
     detail: "Every check passing",
@@ -159,6 +186,9 @@ const demo = (() => {
     },
     autostart: true,
     admin: false,
+    platform: new URLSearchParams(location.search).get("platform") === "linux" ? "linux" : "windows",
+    host: new URLSearchParams(location.search).get("platform") === "linux" ? "spark-7c1e" : "DESKTOP-LIFELINE",
+    dataDir: "/var/lib/lifeline",
   }
   // ?mood=offline etc. previews other states.
   const forced = new URLSearchParams(location.search).get("mood") as Mood | null

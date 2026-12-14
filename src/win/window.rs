@@ -11,7 +11,7 @@ use wry::{WebContext, WebView, WebViewBuilder};
 
 use crate::art::{self, palette, Glyph};
 
-const UI_HTML: &str = include_str!("../ui/dist/index.html");
+const UI_HTML: &str = include_str!("../../ui/dist/index.html");
 
 // Field order matters: the WebView must be dropped before its window.
 pub struct AppWindow {

@@ -6,13 +6,15 @@
   <a href="https://github.com/Ravin06/Lifeline/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/Ravin06/Lifeline?style=for-the-badge&label=download&color=10B981&labelColor=0B0F17"></a>
   <a href="https://github.com/Ravin06/Lifeline/actions/workflows/build.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/Ravin06/Lifeline/build.yml?style=for-the-badge&labelColor=0B0F17"></a>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-3B82F6?style=for-the-badge&labelColor=0B0F17&logo=windows11&logoColor=white">
+  <img alt="Linux arm64 / x86_64" src="https://img.shields.io/badge/Linux-arm64%20%7C%20x86__64-76B900?style=for-the-badge&labelColor=0B0F17&logo=linux&logoColor=white">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-native-F59E0B?style=for-the-badge&labelColor=0B0F17&logo=rust&logoColor=white">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-8B5CF6?style=for-the-badge&labelColor=0B0F17"></a>
 </p>
 
 <p align="center">
-  <b>A tiny tray app that watches your connection and revives your Wi-Fi when it drops,<br>
-  retrying until the network lets you back in, so your machine never goes dark on Tailscale.</b>
+  <b>A tiny watchdog that watches your connection and revives your Wi-Fi when it drops,<br>
+  retrying until the network lets you back in, so your machine never goes dark on Tailscale.</b><br>
+  <sub>Windows tray app · Linux systemd service (built for the <b>NVIDIA DGX Spark</b>) · same dashboard on both</sub>
 </p>
 
 <p align="center">
@@ -23,7 +25,7 @@
 
 ## Why
 
-You're away from home, open Tailscale, and your PC shows as **offline**. The Wi-Fi
+You're away from home, open Tailscale, and your PC (or your DGX Spark) shows as **offline**. The Wi-Fi
 dropped, and Windows didn't reconnect: some networks refuse you for 20–30 minutes
 before they let you back in. Nobody is home to click the Wi-Fi button, so the
 machine stays unreachable until you get back.
@@ -65,8 +67,9 @@ A heartbeat icon that changes colour, and animates while it's reviving.
 Windows notifications tell you when the connection drops and when it's back.
 
 ### 📊 A real dashboard
-A native window with live latency, uptime, recoveries and downtime by hour,
-drawn with [Bklit UI](https://bklit.com) charts.
+Live latency, uptime, recoveries and downtime by hour, drawn with
+[Bklit UI](https://bklit.com) charts. It opens as a native window on Windows,
+and as a web page served by the daemon on Linux.
 
 </td>
 </tr>
@@ -133,6 +136,8 @@ Lifeline always makes sure the radio ends up **on**, even if a step fails.
 
 ## Install
 
+### Windows
+
 1. Download **`Lifeline.exe`** from the [latest release](https://github.com/Ravin06/Lifeline/releases/latest).
    It's a single file, with no installer.
 2. Run it. The dashboard opens and a heartbeat appears in the tray.
@@ -146,10 +151,59 @@ Lifeline always makes sure the radio ends up **on**, even if a step fails.
 Requires Windows 10 or 11 with the WebView2 runtime. Windows 11 includes it, and
 most Windows 10 PCs already have it.
 
+### Linux · NVIDIA DGX Spark
+
+On Linux, Lifeline runs as a **systemd service** with no tray needed, so it suits headless
+boxes. It controls Wi-Fi through **NetworkManager** (`nmcli`), which DGX OS, Ubuntu and most
+desktop distros use. Pick `arm64` for the DGX Spark (Grace CPU), Jetson or a Raspberry Pi 4/5,
+and `x86_64` for everything else.
+
+```bash
+# On the Spark (arm64). Use lifeline-linux-x86_64 on Intel/AMD machines.
+curl -LO https://github.com/Ravin06/Lifeline/releases/latest/download/lifeline-linux-arm64.tar.gz
+tar xzf lifeline-linux-arm64.tar.gz && cd lifeline-linux-arm64
+sudo ./install.sh
+```
+
+That installs `/usr/local/bin/lifeline`, starts the `lifeline` service and enables it at boot.
+
+```console
+$ lifeline status
+● Lifeline · Online · 6 ms
+  Every check passing
+  Wi-Fi       HomeNetwork-5G (wlP9s9)
+  Tailscale   reachable
+  Uptime      99.71% · 3 recoveries
+  Dashboard   http://127.0.0.1:7878
+
+  Recent activity:
+  03:12:44  Back online after 4m 31s (8 revive attempts).
+  03:08:13  Connection lost (internet unreachable). Starting Wi-Fi revival.
+```
+
+**The dashboard** listens on `127.0.0.1:7878`, so only that machine can reach it. Open it from your laptop with either:
+
+```bash
+ssh -L 7878:127.0.0.1:7878 spark      # then open http://localhost:7878
+sudo tailscale serve --bg 7878        # run on the Spark: HTTPS on your tailnet only
+```
+
+| Command | |
+|---|---|
+| `lifeline status` | Status, Wi-Fi, Tailscale reachability and recent activity |
+| `lifeline diagnose` | Read-only self-test (never touches Wi-Fi) |
+| `journalctl -u lifeline -f` | Live log |
+| `sudo ./uninstall.sh [--purge]` | Remove the service (`--purge` also deletes settings and logs) |
+
+> [!NOTE]
+> Lifeline revives **Wi-Fi**. On a wired-only connection it still monitors and logs
+> outages, but there's no Wi-Fi to switch off and on.
+
 ## Configuration
 
 You can change everything from the **Settings** tab. The same values live in
-`%LOCALAPPDATA%\Lifeline\config.toml`, which reloads automatically when it changes.
+`config.toml`, which reloads automatically when it changes:
+`%LOCALAPPDATA%\Lifeline\` on Windows, `/var/lib/lifeline/` for the Linux service.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -161,10 +215,11 @@ You can change everything from the **Settings** tab. The same values live in
 | `tcp_targets` | Cloudflare, Google, Quad9 `:443` | Any one answering counts as online |
 | `check_tailscale` | `true` | Also check `controlplane.tailscale.com` |
 | `adapter_reset_every` | `3` | Every Nth attempt restarts the adapter (admin only, `0` = never) |
-| `notifications` | `true` | Windows notifications for drops and recoveries |
+| `notifications` | `true` | Notifications for drops and recoveries (Windows toasts; journal / `notify-send` on Linux) |
+| `dashboard_addr` | `127.0.0.1:7878` | Linux: where the web dashboard listens |
 
-The data folder also holds `lifeline.log`. Run `Lifeline.exe --diagnose` for a
-read-only self-test: it writes `diagnose.txt` and never touches your Wi-Fi.
+The data folder also holds `lifeline.log`. `Lifeline.exe --diagnose` (Windows) and
+`lifeline diagnose` (Linux) run a read-only self-test that never touches your Wi-Fi.
 
 ## FAQ
 
@@ -191,10 +246,20 @@ adapter, Lifeline logs the outage but doesn't toggle anything.
 </details>
 
 <details>
+<summary><b>Is the Linux dashboard safe to expose?</b></summary>
+<br>
+By default it only listens on <code>127.0.0.1</code>. It answers only requests addressed to
+<code>localhost</code>, which blocks DNS-rebinding attacks, and commands need a custom header that
+web pages on other sites can't send. To reach it remotely, prefer <code>tailscale serve</code> or an
+SSH tunnel over binding it to <code>0.0.0.0</code>: the dashboard has no login.
+</details>
+
+<details>
 <summary><b>How heavy is it?</b></summary>
 <br>
-In the tray it's a native Rust process that idles between checks. The dashboard is
-a WebView2 window that only exists while it's open: closing it frees the WebView.
+It's a native Rust process that idles between checks. On Windows, the dashboard window
+only exists while it's open. On Linux, the binary is a single ~1.6 MB file that needs only glibc, NetworkManager
+and iproute2.
 </details>
 
 ## Building from source
@@ -206,10 +271,14 @@ pnpm install
 pnpm build
 cd ..
 
-# 2. Lifeline itself (the UI is compiled into the exe)
+# 2. Lifeline itself (the UI is compiled into the binary)
 cargo build --release
-# -> target/release/lifeline.exe
+# -> target/release/lifeline.exe  on Windows
+# -> target/release/lifeline      on Linux
 ```
+
+To cross-compile for the DGX Spark from an x86_64 Linux machine, install `gcc-aarch64-linux-gnu`, then run
+`CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc cargo build --release --target aarch64-unknown-linux-gnu`.
 
 On the MSVC toolchain, WebView2 is linked statically, so the result is one self-contained `.exe`.
 You can cross-compile from Linux/WSL with `--target x86_64-pc-windows-gnu` (mingw-w64), but that build
@@ -220,15 +289,23 @@ needs `WebView2Loader.dll` next to the exe.
 
 ```
 src/
-  main.rs       tray icon, menu, event loop, window wiring
-  watchdog.rs   the state machine: check → suspect → revive → retry
-  probe.rs      parallel TCP / DNS / HTTP / Tailscale probes
-  wifi.rs       Wi-Fi radio toggle (WinRT), WLAN API, adapter restart
-  sys.rs        autostart, notifications, single instance, network-change events
-  window.rs     the WebView2 app window + IPC
-  art.rs        procedural icon art (also used by build.rs for the .exe icon)
-  config.rs     config.toml
-ui/             React + Tailwind + shadcn/ui + Bklit charts → dist/index.html
+  main.rs         picks the platform
+  watchdog.rs     the state machine: check → suspect → revive → retry   (shared)
+  probe.rs        parallel TCP / DNS / HTTP / Tailscale probes          (shared)
+  config.rs       config.toml                                           (shared)
+  art.rs          procedural icon art (also used by build.rs for the .exe icon)
+  win/
+    app.rs        tray icon, menu, event loop
+    window.rs     the WebView2 app window + IPC
+    wifi.rs       Wi-Fi radio toggle (WinRT), WLAN API, adapter restart
+    sys.rs        autostart, notifications, single instance, network events
+  linux/
+    daemon.rs     `lifeline run | status | diagnose`
+    server.rs     the web dashboard (std-only HTTP)
+    wifi.rs       nmcli radio toggle / reconnect, ip link restart
+    sys.rs        lock file, root check, ip monitor events
+packaging/linux/  systemd unit, install.sh, uninstall.sh
+ui/               React + Tailwind + shadcn/ui + Bklit charts → dist/index.html
 ```
 </details>
 

@@ -101,7 +101,7 @@ function Header({ s, tab, setTab }: { s: State; tab: Tab; setTab: (t: Tab) => vo
       <Logo />
       <div className="mr-2">
         <div className="text-[17px] font-semibold tracking-tight">Lifeline</div>
-        <div className="text-xs text-muted-foreground">Network watchdog</div>
+        <div className="text-xs text-muted-foreground">Network watchdog{s.host ? ` · ${s.host}` : ""}</div>
       </div>
       <nav className="flex rounded-full border border-white/10 bg-white/[0.03] p-1">
         {tabs.map((t) => (
@@ -403,9 +403,13 @@ function ActivityTab({ s }: { s: State }) {
       <Card
         title="Activity log"
         action={
-          <Button variant="ghost" size="sm" onClick={() => send({ cmd: "openLog" })}>
-            <FileText /> Open full log
-          </Button>
+          s.platform === "linux" ? (
+            <code className="text-xs text-muted-foreground">journalctl -u lifeline -f</code>
+          ) : (
+            <Button variant="ghost" size="sm" onClick={() => send({ cmd: "openLog" })}>
+              <FileText /> Open full log
+            </Button>
+          )
         }
       >
         <ul className="max-h-[540px] space-y-0 overflow-auto pr-1 text-[13.5px]">
@@ -440,7 +444,11 @@ function SettingsTab({ s }: { s: State }) {
           <Num label="Wait after revive" hint="How long to wait for Wi-Fi to come back" unit="s" value={v.settle_secs} min={5} max={120} onChange={(x) => set("settle_secs", x)} />
           <Num
             label="Restart adapter every"
-            hint={s.admin ? "Every Nth attempt restarts the adapter (0 = never)" : "Needs Lifeline to run as administrator (0 = never)"}
+            hint={
+              s.admin
+                ? "Every Nth attempt restarts the adapter (0 = never)"
+                : `Needs Lifeline to run as ${s.platform === "linux" ? "root" : "administrator"} (0 = never)`
+            }
             unit="tries"
             value={v.adapter_reset_every}
             min={0}
@@ -454,7 +462,18 @@ function SettingsTab({ s }: { s: State }) {
           <div className="space-y-4">
             <Toggle label="Check Tailscale" hint="Also check that Tailscale's control server is reachable" value={v.check_tailscale} onChange={(x) => set("check_tailscale", x)} />
             <Toggle label="Notifications" hint="Tell me when the connection drops and comes back" value={v.notifications} onChange={(x) => set("notifications", x)} />
-            <Toggle label="Start with Windows" hint="Launch Lifeline into the tray when you sign in" value={s.autostart} onChange={(x) => send({ cmd: "autostart", value: x })} />
+            {s.platform === "linux" ? (
+              <div className="flex items-center gap-4">
+                <div className="flex-1">
+                  <div className="text-sm font-medium">Start at boot</div>
+                  <div className="text-xs text-muted-foreground">
+                    Managed by systemd: <code>sudo systemctl enable --now lifeline</code>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <Toggle label="Start with Windows" hint="Launch Lifeline into the tray when you sign in" value={s.autostart} onChange={(x) => send({ cmd: "autostart", value: x })} />
+            )}
           </div>
         </Card>
         <Card>
@@ -470,9 +489,13 @@ function SettingsTab({ s }: { s: State }) {
             <Button variant="ghost" onClick={() => setV(s.settings)}>
               Reset
             </Button>
-            <Button variant="ghost" className="ml-auto" onClick={() => send({ cmd: "openSettingsFile" })}>
-              <FileText /> Edit config.toml
-            </Button>
+            {s.platform === "linux" ? (
+              <code className="ml-auto text-xs text-muted-foreground">{s.dataDir}/config.toml</code>
+            ) : (
+              <Button variant="ghost" className="ml-auto" onClick={() => send({ cmd: "openSettingsFile" })}>
+                <FileText /> Edit config.toml
+              </Button>
+            )}
           </div>
           {saved && <div className="mt-3 text-sm text-emerald-400">Saved. Lifeline applies it on the next check.</div>}
         </Card>

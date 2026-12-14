@@ -20,6 +20,7 @@ pub enum Cmd {
     SetPaused(bool),
     NetChanged,
     /// Re-publish state (e.g. after the UI changed autostart).
+    #[cfg_attr(not(windows), allow(dead_code))]
     Refresh,
     SaveSettings(serde_json::Value),
 }
@@ -34,6 +35,8 @@ pub enum Mood {
     Paused,
 }
 
+// The plain-text fields feed the Windows tray menu.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub mood: Mood,
@@ -139,7 +142,11 @@ impl Watchdog {
             samples: VecDeque::new(),
             log_path: dir.join("lifeline.log"),
         };
-        let admin_note = if w.is_admin { " as administrator" } else { "" };
+        let admin_note = match (w.is_admin, cfg!(windows)) {
+            (true, true) => " as administrator",
+            (true, false) => " as root",
+            _ => "",
+        };
         w.event("info", format!("Lifeline started{admin_note}. Checking every {}s.", w.cfg.check_interval_secs));
         if let Some(e) = cfg_err {
             w.event("warn", e);
@@ -159,6 +166,9 @@ impl Watchdog {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.log_path) {
             let _ = writeln!(f, "{} [{}] {}", at.format("%Y-%m-%d %H:%M:%S"), level.to_uppercase(), text);
         }
+        // On Linux, stdout goes to the systemd journal.
+        #[cfg(not(windows))]
+        println!("[{}] {}", level.to_uppercase(), text);
         self.events.push_front(Event { at, level, text });
         self.events.truncate(300);
     }
@@ -294,6 +304,9 @@ impl Watchdog {
             "events": events,
             "settings": self.cfg,
             "autostart": sys::autostart_enabled(),
+            "platform": if cfg!(windows) { "windows" } else { "linux" },
+            "host": hostname(),
+            "dataDir": config::data_dir().display().to_string(),
             "admin": self.is_admin,
         })
         .to_string()
@@ -303,6 +316,7 @@ impl Watchdog {
         (self.publish)(self.snapshot());
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn last_json(&self) -> String {
         self.snapshot().json
     }
@@ -543,7 +557,7 @@ impl Watchdog {
                         Ok(()) => self.event("info", format!("Attempt {n}: switched Wi-Fi off and back on.")),
                         Err(e) => {
                             self.event("warn", format!("Attempt {n}: radio toggle unavailable ({e}), reconnecting instead."));
-                            let _ = wifi::disconnect(&w.guid);
+                            let _ = wifi::disconnect(&w.id);
                             std::thread::sleep(Duration::from_secs(2));
                         }
                     }
@@ -561,7 +575,7 @@ impl Watchdog {
             if let Some(cur) = wifi::primary() {
                 if !cur.connected && nudged < 2 {
                     if let Some(p) = self.last_profile.clone() {
-                        if wifi::connect_profile(&cur.guid, &p).is_ok() && nudged == 0 {
+                        if wifi::connect_profile(&cur.id, &p).is_ok() && nudged == 0 {
                             self.event("info", format!("Asked Windows to reconnect to \"{p}\"."));
                         }
                         nudged += 1;
@@ -616,6 +630,14 @@ impl Watchdog {
         }
         self.publish();
     }
+}
+
+fn hostname() -> String {
+    #[cfg(windows)]
+    let h = std::env::var("COMPUTERNAME").unwrap_or_default();
+    #[cfg(not(windows))]
+    let h = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    h.trim().to_string()
 }
 
 fn describe(r: &Report) -> String {

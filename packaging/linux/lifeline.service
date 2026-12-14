@@ -1,0 +1,20 @@
+[Unit]
+Description=Lifeline network watchdog (keeps Wi-Fi and Tailscale alive)
+Documentation=https://github.com/Ravin06/Lifeline
+After=NetworkManager.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/lifeline run
+Environment=LIFELINE_DIR=/var/lib/lifeline
+StateDirectory=lifeline
+Restart=always
+RestartSec=5
+# Runs as root: switching the Wi-Fi radio and restarting the adapter need it.
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
