@@ -11,6 +11,7 @@
 mod art;
 mod config;
 mod probe;
+mod vpn;
 mod watchdog;
 
 #[cfg(windows)]

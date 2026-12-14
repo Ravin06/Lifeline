@@ -31,6 +31,7 @@ export interface Settings {
   failures_before_recovery: number
   settle_secs: number
   adapter_reset_every: number
+  vpn_grace_secs: number
   check_tailscale: boolean
   notifications: boolean
 }
@@ -58,6 +59,10 @@ export interface State {
   platform?: "windows" | "linux"
   host?: string
   dataDir?: string
+  /** Name of the active VPN, if any. */
+  vpn?: string | null
+  /** Seconds left while Lifeline waits for the VPN to reconnect. */
+  vpnWaitSecs?: number | null
 }
 
 export type Command =
@@ -158,7 +163,7 @@ const demo = (() => {
     ev(26 * 60, "info", "Lifeline started. Checking every 15s."),
   ]
   let s: State = {
-    version: "1.2.0",
+    version: "1.3.0",
     mood: "online",
     headline: "Online · 14 ms",
     detail: "Every check passing",
@@ -181,6 +186,7 @@ const demo = (() => {
       failures_before_recovery: 2,
       settle_secs: 20,
       adapter_reset_every: 3,
+      vpn_grace_secs: 60,
       check_tailscale: true,
       notifications: true,
     },
@@ -189,6 +195,8 @@ const demo = (() => {
     platform: new URLSearchParams(location.search).get("platform") === "linux" ? "linux" : "windows",
     host: new URLSearchParams(location.search).get("platform") === "linux" ? "spark-7c1e" : "DESKTOP-LIFELINE",
     dataDir: "/var/lib/lifeline",
+    vpn: new URLSearchParams(location.search).has("vpn") ? "ProtonVPN" : null,
+    vpnWaitSecs: null,
   }
   // ?mood=offline etc. previews other states.
   const forced = new URLSearchParams(location.search).get("mood") as Mood | null

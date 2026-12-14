@@ -100,6 +100,7 @@ fn diagnose() {
     );
     out += &format!("wifi: {:#?}\n", wifi::primary());
     out += &format!("radio access: {:?}\n", wifi::radio_access());
+    out += &format!("vpn: {:?}\n", crate::vpn::active());
     out += &format!("radio off: {}\nadmin: {}\nautostart: {}\n", wifi::radio_is_off(), sys::is_admin(), sys::autostart_enabled());
     let path = config::data_dir().join("diagnose.txt");
     let _ = std::fs::write(&path, out);

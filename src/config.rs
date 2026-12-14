@@ -26,6 +26,12 @@ pub struct Config {
     /// This needs Lifeline to run as administrator, and is skipped otherwise.
     /// 0 turns it off.
     pub adapter_reset_every: u32,
+    /// When a VPN (ProtonVPN, WireGuard, ...) is on and the internet drops
+    /// while Wi-Fi itself is still connected, wait this many seconds for the
+    /// VPN to reconnect before touching Wi-Fi. Switching Wi-Fi off mid-way
+    /// through a VPN reconnect only makes the VPN client fail and complain.
+    /// 0 turns this off.
+    pub vpn_grace_secs: u64,
     /// Show Windows notifications when the connection drops or comes back.
     pub notifications: bool,
     /// Linux only: where the web dashboard listens. Keep it on 127.0.0.1 and
@@ -45,6 +51,7 @@ impl Default for Config {
             tcp_targets: vec!["1.1.1.1:443".into(), "8.8.8.8:443".into(), "9.9.9.9:443".into()],
             check_tailscale: true,
             adapter_reset_every: 3,
+            vpn_grace_secs: 60,
             notifications: true,
             dashboard_addr: "127.0.0.1:7878".into(),
         }
@@ -63,6 +70,7 @@ const HEADER: &str = "\
 # tcp_targets               IP:port targets; any one answering means online
 # check_tailscale           also check that Tailscale's control server is reachable
 # adapter_reset_every       every Nth attempt also restarts the adapter (needs admin; 0 = never)
+# vpn_grace_secs            with a VPN on, wait this long for it to reconnect before touching Wi-Fi (0 = off)
 # notifications             show Windows notifications
 # dashboard_addr            Linux: where the web dashboard listens (default 127.0.0.1:7878)
 
@@ -154,6 +162,7 @@ impl Config {
         self.failures_before_recovery = self.failures_before_recovery.clamp(1, 10);
         self.probe_timeout_ms = self.probe_timeout_ms.clamp(500, 15000);
         self.settle_secs = self.settle_secs.clamp(5, 120);
+        self.vpn_grace_secs = self.vpn_grace_secs.min(600);
         if self.tcp_targets.is_empty() {
             self.tcp_targets = Config::default().tcp_targets;
         }

@@ -154,6 +154,9 @@ fn status() {
             None => "not checked",
         }
     );
+    if let Some(vpn) = v["vpn"].as_str() {
+        println!("  VPN         {vpn}");
+    }
     println!(
         "  Uptime      {:.2}% · {} recoveries",
         v["uptimePct"].as_f64().unwrap_or(0.0),
@@ -183,6 +186,7 @@ fn diagnose() {
     println!("probe:         {:?} in {} ms", r.health, t.elapsed().as_millis());
     println!("latency:       {:?} ms", r.latency_ms);
     println!("tailscale:     {:?}", r.tailscale_ok);
+    println!("vpn:           {}", crate::vpn::active().unwrap_or_else(|| "none".into()));
     println!("needs revive:  {}", r.needs_recovery());
     println!("wifi:          {:#?}", wifi::primary());
     println!("nm permissions:{:?}", wifi::radio_access());

@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Settings as SettingsIcon,
   ShieldCheck,
+  Lock,
   Wifi,
   WifiOff,
   Zap,
@@ -198,6 +199,12 @@ function Overview({ s }: { s: State }) {
             <Row icon={s.wifi?.connected ? <Wifi className="size-4" /> : <WifiOff className="size-4" />} label="Wi-Fi">
               {s.wifi ? (s.wifi.connected ? s.wifi.ssid ?? "Connected" : "Not connected") : "No adapter"}
             </Row>
+            {s.vpn && (
+              <Row icon={<Lock className="size-4" />} label="VPN">
+                {s.vpn}
+                {s.vpnWaitSecs != null && <span className="text-amber-400"> · reconnecting</span>}
+              </Row>
+            )}
             <Row icon={<ShieldCheck className="size-4" />} label="Tailscale">
               <span className={s.tailscaleOk ? "text-emerald-400" : s.tailscaleOk === false ? "text-red-400" : ""}>
                 {s.tailscaleOk ? "Reachable" : s.tailscaleOk === false ? "Unreachable" : "—"}
@@ -454,6 +461,15 @@ function SettingsTab({ s }: { s: State }) {
             min={0}
             max={20}
             onChange={(x) => set("adapter_reset_every", x)}
+          />
+          <Num
+            label="VPN grace period"
+            hint="With a VPN on (ProtonVPN, WireGuard…), give it this long to reconnect before touching Wi-Fi (0 = off)"
+            unit="s"
+            value={v.vpn_grace_secs}
+            min={0}
+            max={600}
+            onChange={(x) => set("vpn_grace_secs", x)}
           />
         </div>
       </Card>

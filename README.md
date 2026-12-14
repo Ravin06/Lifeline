@@ -52,7 +52,8 @@ spots Wi-Fi login pages), and **Tailscale's control server**.
 
 ### 🛡️ No false alarms
 One lost packet never resets your Wi-Fi. Lifeline re-checks a few seconds
-later before it acts.
+later before it acts. With a **VPN** on (ProtonVPN, WireGuard, Mullvad…) it lets the VPN
+reconnect first instead of pulling Wi-Fi out from under it.
 
 </td>
 <td width="50%" valign="top">
@@ -112,6 +113,12 @@ stateDiagram-v2
 4. Every 3rd attempt, if running as administrator, **restart the adapter** instead (`netsh interface set interface`).
 
 Lifeline always makes sure the radio ends up **on**, even if a step fails.
+
+**With a VPN on:** if the internet drops while Wi-Fi is still connected and a VPN tunnel is up,
+the VPN is usually just reconnecting (or its kill switch is blocking traffic until it does).
+Lifeline shows *Waiting for ProtonVPN* and leaves Wi-Fi alone for `vpn_grace_secs` (60 s).
+If Wi-Fi itself drops, or the VPN still hasn't recovered after that, it revives Wi-Fi as usual,
+and after each attempt gives the VPN the same grace period to rebuild its tunnel before trying again.
 
 ## Screenshots
 
@@ -215,6 +222,7 @@ You can change everything from the **Settings** tab. The same values live in
 | `tcp_targets` | Cloudflare, Google, Quad9 `:443` | Any one answering counts as online |
 | `check_tailscale` | `true` | Also check `controlplane.tailscale.com` |
 | `adapter_reset_every` | `3` | Every Nth attempt restarts the adapter (admin only, `0` = never) |
+| `vpn_grace_secs` | `60` | With a VPN on, how long to let it reconnect before touching Wi-Fi (`0` = off) |
 | `notifications` | `true` | Notifications for drops and recoveries (Windows toasts; journal / `notify-send` on Linux) |
 | `dashboard_addr` | `127.0.0.1:7878` | Linux: where the web dashboard listens |
 
@@ -229,6 +237,16 @@ The data folder also holds `lifeline.log`. `Lifeline.exe --diagnose` (Windows) a
 While it's online, Lifeline never touches Wi-Fi. It only acts once the internet has been
 unreachable for two checks in a row. If you want Wi-Fi off for a while, click
 <b>Pause</b> in the tray menu or the dashboard.
+</details>
+
+<details>
+<summary><b>Does it work with ProtonVPN or another VPN?</b></summary>
+<br>
+Yes. Lifeline spots an active VPN tunnel (ProtonVPN, WireGuard, OpenVPN, Mullvad, NordVPN,
+Cloudflare WARP, AnyConnect, GlobalProtect and others; Tailscale doesn't count). When the
+internet drops but Wi-Fi is still connected, it gives the VPN time to reconnect
+instead of switching Wi-Fi off in the middle of the VPN's own reconnect, which is what
+makes VPN clients fail with connection errors. VPN blips that fix themselves don't trigger notifications.
 </details>
 
 <details>

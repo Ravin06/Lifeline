@@ -11,7 +11,7 @@ use chrono::{DateTime, Local};
 
 use crate::config::{self, Config};
 use crate::probe::{self, Health, Report};
-use crate::{sys, wifi};
+use crate::{sys, vpn, wifi};
 use serde_json::json;
 
 pub enum Cmd {
@@ -86,6 +86,12 @@ pub struct Watchdog {
     next_revive: Option<Instant>,
     reviving: bool,
     captive_notified: bool,
+    /// Set while Lifeline is giving a VPN time to reconnect instead of
+    /// touching Wi-Fi.
+    vpn_wait_until: Option<Instant>,
+    /// Whether "Connection lost" was announced, so "Back online" is too.
+    loss_notified: bool,
+    vpn: Option<String>,
 
     wifi: Option<wifi::WifiInfo>,
     last_profile: Option<String>,
@@ -130,6 +136,9 @@ impl Watchdog {
             next_revive: None,
             reviving: false,
             captive_notified: false,
+            vpn_wait_until: None,
+            loss_notified: false,
+            vpn: None,
             wifi: None,
             last_profile: last_profile.filter(|s| !s.is_empty()),
             is_admin: sys::is_admin(),
@@ -190,6 +199,9 @@ impl Watchdog {
         if self.reviving {
             return Mood::Reviving;
         }
+        if self.phase == Phase::Down && self.vpn_wait_until.is_some() {
+            return Mood::Limited;
+        }
         match (&self.phase, self.last.as_ref().map(|r| &r.health)) {
             (_, None) => Mood::Starting,
             (Phase::Down, _) => Mood::Offline,
@@ -214,6 +226,11 @@ impl Watchdog {
                 (Some(d), None) => format!("Offline {}", fmt_dur(d)),
                 _ => "Connection looks down, re-checking…".to_string(),
             },
+            Mood::Limited if self.vpn_wait_until.is_some() => format!(
+                "Waiting for {} · {}s",
+                self.vpn.as_deref().unwrap_or("the VPN"),
+                self.vpn_wait_until.map_or(0, |t| t.saturating_duration_since(Instant::now()).as_secs())
+            ),
             Mood::Limited => match self.last.as_ref().map(|r| &r.health) {
                 Some(Health::Limited(why)) => format!("Limited: {why}"),
                 _ => "Limited".to_string(),
@@ -264,6 +281,10 @@ impl Watchdog {
         let detail = match (mood, self.last.as_ref().map(|r| &r.health)) {
             (Mood::Paused, _) => "Monitoring is paused. Lifeline won't touch your Wi-Fi.".to_string(),
             (Mood::Reviving, _) => "Switching Wi-Fi off and on, then waiting for the network".to_string(),
+            (Mood::Limited, _) if self.vpn_wait_until.is_some() => {
+                "Wi-Fi is connected but the VPN isn't passing traffic yet. Lifeline leaves Wi-Fi alone while it reconnects."
+                    .to_string()
+            }
             (_, Some(Health::Online)) => "Every check passing".to_string(),
             (_, Some(Health::Limited(why))) => why.clone(),
             (_, Some(Health::Offline)) => "Internet unreachable".to_string(),
@@ -308,6 +329,8 @@ impl Watchdog {
             "host": hostname(),
             "dataDir": config::data_dir().display().to_string(),
             "admin": self.is_admin,
+            "vpn": self.vpn,
+            "vpnWaitSecs": self.vpn_wait_until.map(|t| t.saturating_duration_since(Instant::now()).as_secs()),
         })
         .to_string()
     }
@@ -406,6 +429,15 @@ impl Watchdog {
     fn observe(&mut self) -> Report {
         let r = probe::check(&self.cfg);
         self.wifi = wifi::primary();
+        let vpn = vpn::active();
+        if vpn != self.vpn {
+            match (&self.vpn, &vpn) {
+                (_, Some(v)) => self.event("info", format!("VPN detected: {v}.")),
+                (Some(v), None) => self.event("info", format!("VPN {v} is off.")),
+                _ => {}
+            }
+            self.vpn = vpn;
+        }
         if let Some(w) = &self.wifi {
             if w.connected && !r.needs_recovery() {
                 if let Some(p) = &w.profile {
@@ -464,6 +496,24 @@ impl Watchdog {
                 }
             }
             Phase::Down => {
+                if let Some(until) = self.vpn_wait_until {
+                    if !self.vpn_hold() {
+                        self.vpn_wait_until = None;
+                        self.next_revive = None;
+                        let why = if self.vpn.is_none() { "The VPN is off" } else { "Wi-Fi itself disconnected" };
+                        self.event("warn", format!("{why} and the internet is still down. Reviving Wi-Fi."));
+                        self.announce_loss();
+                    } else if now < until {
+                        self.next_check = (now + Duration::from_secs(5)).min(until);
+                        self.publish();
+                        return;
+                    } else {
+                        self.vpn_wait_until = None;
+                        let v = self.vpn.clone().unwrap_or_default();
+                        self.event("bad", format!("{v} didn't get the connection back in time. Reviving Wi-Fi."));
+                        self.announce_loss();
+                    }
+                }
                 if self.next_revive.is_none_or(|t| now >= t) {
                     self.revive();
                 } else {
@@ -481,14 +531,42 @@ impl Watchdog {
         let start = self.first_fail.unwrap_or_else(Local::now);
         self.outages.push_front(Outage { start, end: None, attempts: 0 });
         self.outages.truncate(100);
+        if self.vpn_hold() {
+            // Wi-Fi is still connected and a VPN is on: most likely the VPN is
+            // reconnecting (or its kill switch is blocking traffic until it
+            // does). Switching Wi-Fi off now would only break that.
+            let grace = self.cfg.vpn_grace_secs;
+            let v = self.vpn.clone().unwrap_or_default();
+            self.event(
+                "warn",
+                format!("Connection lost ({}) while {v} is on and Wi-Fi is still connected. Giving the VPN {grace}s to reconnect before touching Wi-Fi.", describe(r)),
+            );
+            let until = Instant::now() + Duration::from_secs(grace);
+            self.vpn_wait_until = Some(until);
+            self.next_revive = Some(until);
+            self.next_check = Instant::now() + Duration::from_secs(5);
+            self.publish();
+            return;
+        }
         self.event("bad", format!("Connection lost ({}). Starting Wi-Fi revival.", describe(r)));
-        if self.cfg.notifications {
+        self.announce_loss();
+        self.revive();
+    }
+
+    /// True when a VPN is on and Wi-Fi is associated, so a failed check most
+    /// likely means the VPN is (re)connecting rather than Wi-Fi being down.
+    fn vpn_hold(&self) -> bool {
+        self.cfg.vpn_grace_secs > 0 && self.vpn.is_some() && self.wifi.as_ref().is_some_and(|w| w.connected)
+    }
+
+    fn announce_loss(&mut self) {
+        if self.cfg.notifications && !self.loss_notified {
+            self.loss_notified = true;
             sys::notify(
                 "Connection lost",
                 &format!("Lifeline is reviving Wi-Fi, retrying every {}s.", self.cfg.retry_interval_secs),
             );
         }
-        self.revive();
     }
 
     fn reset_outage(&mut self, recovered: bool) {
@@ -508,18 +586,25 @@ impl Watchdog {
         self.first_fail = None;
         self.attempts = 0;
         self.next_revive = None;
+        self.vpn_wait_until = None;
+        self.loss_notified = false;
     }
 
     fn on_recovered(&mut self) {
         let was_down = self.phase == Phase::Down;
         let dur = self.current_outage();
         let attempts = self.attempts;
+        let announced = std::mem::take(&mut self.loss_notified);
         self.reset_outage(true);
         self.phase = Phase::Healthy;
         if was_down {
             let d = dur.map(fmt_dur).unwrap_or_default();
-            self.event("ok", format!("Back online after {d} ({attempts} revive attempt{}).", if attempts == 1 { "" } else { "s" }));
-            if self.cfg.notifications {
+            if attempts == 0 && self.vpn.is_some() {
+                self.event("ok", format!("Back online after {d}: the VPN reconnected on its own, Wi-Fi was left alone."));
+            } else {
+                self.event("ok", format!("Back online after {d} ({attempts} revive attempt{}).", if attempts == 1 { "" } else { "s" }));
+            }
+            if self.cfg.notifications && announced {
                 sys::notify("Back online", &format!("Connection restored after {d}. Tailscale should reconnect in a moment."));
             }
         } else {
@@ -531,6 +616,7 @@ impl Watchdog {
     /// connection to come back.
     fn revive(&mut self) {
         let attempt_start = Instant::now();
+        self.vpn_wait_until = None;
         self.attempts += 1;
         let n = self.attempts;
         self.reviving = true;
@@ -620,7 +706,21 @@ impl Watchdog {
             if let Some(o) = self.outages.front_mut() {
                 o.attempts = self.attempts;
             }
-            self.event("bad", format!("Attempt {n}: still offline. Next try in {}s.", next.saturating_duration_since(Instant::now()).as_secs()));
+            if self.vpn_hold() {
+                // Wi-Fi is back; the VPN now has to rebuild its tunnel. Don't
+                // switch Wi-Fi off again in the middle of that.
+                let until = next.max(Instant::now() + Duration::from_secs(self.cfg.vpn_grace_secs));
+                self.vpn_wait_until = Some(until);
+                self.next_revive = Some(until);
+                self.next_check = Instant::now() + Duration::from_secs(5);
+                let v = self.vpn.clone().unwrap_or_default();
+                self.event(
+                    "warn",
+                    format!("Attempt {n}: Wi-Fi is back, waiting up to {}s for {v} to reconnect.", until.saturating_duration_since(Instant::now()).as_secs()),
+                );
+            } else {
+                self.event("bad", format!("Attempt {n}: still offline. Next try in {}s.", next.saturating_duration_since(Instant::now()).as_secs()));
+            }
         }
         // Drop network-change events caused by our own toggling.
         while let Ok(cmd) = self.rx.try_recv() {
