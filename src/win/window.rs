@@ -29,8 +29,9 @@ impl AppWindow {
         let icon = Icon::from_rgba(art::render(64, palette::ONLINE, Glyph::Pulse, None), 64, 64).ok();
         let window = WindowBuilder::new()
             .with_title("Lifeline")
-            .with_inner_size(LogicalSize::new(1180.0, 900.0))
-            .with_min_inner_size(LogicalSize::new(880.0, 640.0))
+            // Fits a 1366×768 / 1536×864 laptop screen with room to spare.
+            .with_inner_size(LogicalSize::new(1000.0, 660.0))
+            .with_min_inner_size(LogicalSize::new(800.0, 540.0))
             .with_theme(Some(Theme::Dark))
             .with_window_icon(icon)
             .with_visible(false) // shown once the page says it's ready: no white flash
@@ -40,7 +41,7 @@ impl AppWindow {
         let webview = WebViewBuilder::new_with_web_context(ctx)
             .with_html(UI_HTML)
             .with_initialization_script(format!("window.__LIFELINE_STATE__ = {state_json};"))
-            .with_background_color((9, 12, 18, 255))
+            .with_background_color((9, 10, 12, 255))
             .with_devtools(cfg!(debug_assertions))
             .with_ipc_handler(move |req| on_ipc(req.into_body()))
             .build(&window)

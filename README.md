@@ -69,8 +69,9 @@ Windows notifications tell you when the connection drops and when it's back.
 
 ### 📊 A real dashboard
 Live latency, uptime, recoveries and downtime by hour, drawn with
-[Bklit UI](https://bklit.com) charts. It opens as a native window on Windows,
-and as a web page served by the daemon on Linux.
+[Bklit UI](https://bklit.com) charts, in an Apple-style dark glass design.
+It opens as a compact native window on Windows, and as a web page served by
+the daemon on Linux.
 
 </td>
 </tr>
@@ -323,7 +324,7 @@ src/
     wifi.rs       nmcli radio toggle / reconnect, ip link restart
     sys.rs        lock file, root check, ip monitor events
 packaging/linux/  systemd unit, install.sh, uninstall.sh
-ui/               React + Tailwind + shadcn/ui + Bklit charts → dist/index.html
+ui/               React + Tailwind + Bklit charts → dist/index.html
 ```
 </details>
 

@@ -1,0 +1,232 @@
+/* Lifeline's UI: Apple-style layout and controls,
+   acrylic-style smoked glass panels on a near-black window. */
+
+.glass-root {
+  --g-green: #1ed760;
+  --g-orange: #ffb224;
+  --g-red: #ff5a5f;
+  --g-purple: #c084fc;
+  --g-blue: #4aa3ff;
+  --g-indigo: #8b8cff;
+  --g-teal: #2dd4bf;
+  --g-pink: #f472b6;
+  --g-gray: #8e8e93;
+
+  --g-label: rgba(255, 255, 255, 0.94);
+  --g-label-2: rgba(235, 235, 245, 0.58);
+  --g-label-3: rgba(235, 235, 245, 0.32);
+  --g-separator: rgba(255, 255, 255, 0.07);
+
+  --g-r-window: 22px;
+  --g-r-panel: 20px;
+  --g-r-inner: 12px;
+
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI Variable Text",
+    "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  color: var(--g-label);
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: -0.01em;
+  font-size: 13px;
+
+  /* Near-black, with the faintest lift at the top. */
+  background:
+    radial-gradient(120% 70% at 50% -10%, rgba(255, 255, 255, 0.035), transparent 60%),
+    linear-gradient(180deg, #0e0f12, #090a0c);
+}
+/* Acrylic noise texture (the Fluent recipe adds a few % of grain). */
+.glass-root::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.045;
+  z-index: 0;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+.glass-root .g-display {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui,
+    sans-serif;
+}
+
+/* ---- Materials ---------------------------------------------------------- */
+/* Controls & navigation: light acrylic glass with a specular rim. */
+.g-glass {
+  position: relative;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04));
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 6px 20px -8px rgba(0, 0, 0, 0.5);
+}
+.g-glass::before,
+.g-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.05) 35%, rgba(255, 255, 255, 0.04) 65%, rgba(255, 255, 255, 0.12));
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Content: darker smoked glass, quieter than controls. */
+.g-panel {
+  position: relative;
+  border-radius: var(--g-r-panel);
+  background: linear-gradient(180deg, rgba(30, 32, 38, 0.62), rgba(20, 22, 26, 0.66));
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 18px 40px -22px rgba(0, 0, 0, 0.8);
+}
+.g-panel::before {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03) 40%, rgba(255, 255, 255, 0.06));
+}
+/* Light leak: a soft wash of the status colour in a panel's corner. */
+.g-glow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    radial-gradient(90% 120% at 0% 0%, color-mix(in oklab, var(--mood) 18%, transparent), transparent 60%),
+    radial-gradient(60% 90% at 100% 100%, color-mix(in oklab, var(--mood) 8%, transparent), transparent 70%);
+  transition: background 0.8s ease;
+}
+
+/* Primary action: a bright white pill with a soft glow. */
+.g-solid {
+  background: #fff;
+  color: #0b0d10;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.6),
+    0 6px 22px -4px rgba(255, 255, 255, 0.3);
+}
+/* Accent-filled (selected / on) */
+.g-tint {
+  background: var(--tint, var(--g-green));
+  color: #0b0d10;
+  box-shadow: 0 6px 20px -6px color-mix(in oklab, var(--tint, var(--g-green)) 70%, transparent);
+}
+
+/* ---- Typography --------------------------------------------------------- */
+.g-large-title {
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.g-title-2 {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.g-headline {
+  font-size: 13.5px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.g-body {
+  font-size: 13.5px;
+  line-height: 18px;
+}
+.g-sub {
+  font-size: 12.5px;
+  line-height: 17px;
+  color: var(--g-label-2);
+}
+.g-foot {
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--g-label-2);
+}
+.g-section-label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--g-label-2);
+  padding: 0 14px 6px;
+}
+
+/* ---- Motion ------------------------------------------------------------- */
+.g-press {
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2),
+    background 0.2s,
+    filter 0.2s;
+}
+.g-press:hover {
+  filter: brightness(1.15);
+}
+.g-press:active {
+  transform: scale(0.96);
+}
+.g-fade-in {
+  animation: g-fade 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes g-fade {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+.g-breathe {
+  animation: g-breathe 2.4s ease-in-out infinite;
+}
+@keyframes g-breathe {
+  50% {
+    opacity: 0.4;
+    transform: scale(1.7);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .g-breathe,
+  .g-fade-in {
+    animation: none !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .g-glass,
+  .g-panel {
+    background: #1f2126;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .g-glass::before,
+  .g-panel::before {
+    background: rgba(255, 255, 255, 0.3);
+  }
+}
+
+.glass-root ::-webkit-scrollbar {
+  width: 10px;
+}
+.glass-root ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 99px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+/* The app scrolls inside <main>; the document itself never should. */
+html:has(.glass-root),
+html:has(.glass-root) body {
+  overflow: hidden;
+}
+.glass-root main {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
