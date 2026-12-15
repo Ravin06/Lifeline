@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lifeline — Your PC never stays offline.</title>
+<meta name="description" content="Lifeline is a tiny watchdog for Windows and Linux that notices a dead connection in seconds and revives your Wi-Fi before Tailscale ever notices.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #07080a;
+    --bg-2: #0c0e11;
+    --ink: #f4f5f2;
+    --ink-2: rgba(244,245,242,.62);
+    --ink-3: rgba(244,245,242,.38);
+    --line: rgba(244,245,242,.10);
+    --line-2: rgba(244,245,242,.18);
+    --green: #1ed760;
+    --green-ink: #04140a;
+    --red: #ff5a5f;
+    --purple: #c084fc;
+    --amber: #ffb224;
+    --display: "Geist", ui-sans-serif, system-ui, sans-serif;
+    --serif: "Instrument Serif", ui-serif, Georgia, serif;
+    --mono: "Geist Mono", ui-monospace, "SFMono-Regular", monospace;
+    --wrap: 1200px;
+    --ease: cubic-bezier(.2,.7,.2,1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 400 16px/1.55 var(--display);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  /* starfield dots + a single cold green bloom, like a monitor in a dark room */
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    background:
+      radial-gradient(60% 50% at 70% 18%, rgba(30,215,96,.10), transparent 70%),
+      radial-gradient(40% 40% at 10% 90%, rgba(192,132,252,.05), transparent 70%),
+      var(--bg);
+  }
+  body::after {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .5;
+    background-image: radial-gradient(rgba(255,255,255,.10) 1px, transparent 1.2px);
+    background-size: 28px 28px;
+    mask-image: linear-gradient(180deg, #000 0%, transparent 75%);
+  }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 32px; }
+  .mono { font-family: var(--mono); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+  .serif { font-family: var(--serif); font-style: italic; font-weight: 400; letter-spacing: -.01em; }
+
+  /* ── nav ─────────────────────────────────────── */
+  nav.top { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4); background: linear-gradient(180deg, rgba(7,8,10,.85), rgba(7,8,10,.55)); border-bottom: 1px solid transparent; transition: border-color .3s; }
+  nav.top.scrolled { border-bottom-color: var(--line); }
+  nav.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 72px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 21px; letter-spacing: -.03em; }
+  .brand svg { width: 26px; height: 26px; }
+  .links { display: flex; gap: 34px; font-size: 14px; color: var(--ink-2); }
+  .links a:hover { color: var(--ink); }
+  .btn { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 20px; border-radius: 999px; font: 500 15px/1 var(--display); letter-spacing: -.01em; transition: transform .25s var(--ease), background .25s, box-shadow .25s; cursor: pointer; border: 0; }
+  .btn svg { width: 15px; height: 15px; transition: transform .25s var(--ease); }
+  .btn:hover svg { transform: translate(2px,-2px); }
+  .btn.ghost { border: 1px solid var(--line-2); color: var(--ink); height: 40px; padding: 0 16px; font-size: 14px; }
+  .btn.ghost:hover { background: rgba(255,255,255,.06); }
+  .btn.primary { background: var(--green); color: var(--green-ink); box-shadow: 0 0 0 1px rgba(30,215,96,.4), 0 10px 40px -10px rgba(30,215,96,.6); }
+  .btn.primary:hover { transform: translateY(-1px); box-shadow: 0 0 0 1px rgba(30,215,96,.6), 0 14px 50px -10px rgba(30,215,96,.8); }
+  .btn.text { padding: 0 6px; color: var(--ink); }
+  .btn.text .ring { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line-2); }
+
+  /* ── hero ────────────────────────────────────── */
+  .hero { position: relative; padding: 96px 0 0; text-align: center; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 10px; padding: 6px 14px 6px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--ink-2); background: rgba(255,255,255,.02); }
+  .eyebrow b { font-weight: 500; color: var(--green); font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(30,215,96,.12); }
+  h1 { margin: 28px auto 0; max-width: 13ch; font-weight: 600; font-size: clamp(56px, 9.4vw, 128px); line-height: .92; letter-spacing: -.055em; }
+  h1 .serif { font-weight: 400; letter-spacing: -.03em; color: var(--green); padding-right: .04em; }
+  .lede { margin: 30px auto 0; max-width: 520px; font-size: 19px; line-height: 1.5; color: var(--ink-2); font-weight: 350; letter-spacing: -.01em; }
+  .ctas { margin-top: 38px; display: flex; gap: 14px; justify-content: center; align-items: center; flex-wrap: wrap; }
+  .meta { margin-top: 22px; display: flex; gap: 18px; justify-content: center; }
+  .meta span::before { content: "●"; margin-right: 8px; color: var(--green); font-size: 8px; vertical-align: 2px; }
+
+  /* the heartbeat: a full-bleed trace that flatlines, then gets revived */
+  .pulse { position: relative; height: 260px; margin-top: 40px; }
+  .pulse svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .trace { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+  .trace.base { stroke: rgba(255,255,255,.06); }
+  .trace.live { stroke: url(#traceGrad); filter: drop-shadow(0 0 8px rgba(30,215,96,.7)); stroke-dasharray: 2600; stroke-dashoffset: 2600; animation: draw 6s var(--ease) infinite; }
+  @keyframes draw { 0% { stroke-dashoffset: 2600; } 70% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+  .tag { position: absolute; transform: translate(-50%, 0); display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; font-size: 13px; background: rgba(14,16,19,.8); border: 1px solid var(--line-2); backdrop-filter: blur(8px); white-space: nowrap; box-shadow: 0 10px 30px -12px #000; }
+  .tag i { width: 7px; height: 7px; border-radius: 50%; display: block; }
+  .tag .t { font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
+
+  /* ── product shot with taped notes (ref /1) ──── */
+  .shot { position: relative; margin: 10px auto 0; max-width: 1040px; }
+  .frame { position: relative; border-radius: 18px; padding: 8px; background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); border: 1px solid var(--line-2); box-shadow: 0 60px 120px -40px rgba(0,0,0,.9), 0 0 0 1px rgba(0,0,0,.6), 0 -30px 120px -60px rgba(30,215,96,.45); }
+  .frame .bar { display: flex; gap: 7px; align-items: center; padding: 8px 10px 14px; }
+  .frame .bar i { width: 11px; height: 11px; border-radius: 50%; background: rgba(255,255,255,.12); }
+  .frame .bar span { margin-left: auto; margin-right: auto; }
+  .frame img { display: block; width: 100%; border-radius: 11px; }
+  .note { position: absolute; z-index: 2; padding: 16px 18px; border-radius: 14px; background: #121418; border: 1px solid var(--line-2); box-shadow: 0 30px 60px -20px rgba(0,0,0,.9); font-size: 14px; }
+  .note .k { font-family: var(--mono); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 8px; display: flex; gap: 8px; align-items: center; }
+  .note.a { left: -150px; top: 330px; transform: rotate(-5deg); width: 230px; }
+  .note.b { right: -150px; top: 170px; transform: rotate(4deg); width: 220px; }
+  .note.c { right: -130px; bottom: 150px; transform: rotate(-3deg); width: 250px; background: var(--green); color: var(--green-ink); border-color: transparent; }
+  .note.c .k { color: rgba(4,20,10,.55); }
+  .note .big { font-size: 30px; font-weight: 600; letter-spacing: -.04em; line-height: 1; }
+  .note.a::before { content: ""; position: absolute; top: -12px; left: 50%; width: 70px; height: 22px; transform: translateX(-50%) rotate(3deg); background: rgba(255,255,255,.14); backdrop-filter: blur(2px); border-radius: 2px; }
+  .spark { display: block; margin-top: 10px; }
+
+  /* ── marquee band (ref /4) ───────────────────── */
+  .band { margin-top: 140px; border-block: 1px solid var(--line); background: #0a0b0d; overflow: hidden; }
+  .band .row { display: flex; width: max-content; animation: marquee 38s linear infinite; }
+  .band .item { display: flex; align-items: center; gap: 22px; padding: 26px 22px; font-size: 26px; font-weight: 500; letter-spacing: -.035em; color: var(--ink); white-space: nowrap; }
+  .band .item svg { width: 18px; height: 18px; color: var(--green); }
+  .band .item em { font-family: var(--mono); font-style: normal; font-size: 12px; color: var(--ink-3); letter-spacing: .02em; }
+  @keyframes marquee { to { transform: translateX(-50%); } }
+
+  /* ── sections ────────────────────────────────── */
+  section { padding: 150px 0 0; }
+  .split { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 80px; align-items: start; }
+  h2 { font-size: clamp(42px, 5.6vw, 76px); line-height: .96; letter-spacing: -.05em; font-weight: 600; }
+  h2 .serif { color: var(--green); font-weight: 400; }
+  .sub { margin-top: 22px; color: var(--ink-2); font-size: 17px; max-width: 400px; font-weight: 350; }
+  .sticky { position: sticky; top: 120px; }
+
+  /* the revive sequence as a ruled list */
+  .steps { list-style: none; border-top: 1px solid var(--line-2); }
+  .steps li { display: grid; grid-template-columns: 64px 1fr auto; gap: 18px; align-items: baseline; padding: 30px 0; border-bottom: 1px solid var(--line-2); }
+  .steps .n { font-family: var(--mono); font-size: 13px; color: var(--ink-3); }
+  .steps h3 { font-size: 28px; font-weight: 500; letter-spacing: -.035em; line-height: 1.1; }
+  .steps p { margin-top: 10px; color: var(--ink-2); font-size: 15.5px; max-width: 470px; }
+  .steps .st { font-family: var(--mono); font-size: 11px; padding: 5px 10px; border-radius: 999px; border: 1px solid currentColor; letter-spacing: .04em; text-transform: uppercase; }
+
+  /* bento of numbers */
+  .stats { margin-top: 90px; display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: rgba(255,255,255,.015); }
+  .stat { padding: 34px 30px 30px; border-right: 1px solid var(--line); }
+  .stat:last-child { border-right: 0; }
+  .stat .v { font-size: 58px; font-weight: 600; letter-spacing: -.06em; line-height: 1; }
+  .stat .v small { font-size: 22px; letter-spacing: -.03em; color: var(--ink-3); margin-left: 4px; font-weight: 500; }
+  .stat p { margin-top: 14px; color: var(--ink-2); font-size: 14.5px; }
+
+  /* platforms */
+  .platforms { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 64px; }
+  .plat { position: relative; border-radius: 24px; padding: 34px; border: 1px solid var(--line); background: linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.01)); overflow: hidden; min-height: 330px; display: flex; flex-direction: column; }
+  .plat h3 { font-size: 34px; font-weight: 600; letter-spacing: -.045em; margin-top: 18px; }
+  .plat p { margin-top: 10px; color: var(--ink-2); max-width: 380px; font-size: 15.5px; }
+  .plat .foot { margin-top: auto; padding-top: 30px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .plat code { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); background: rgba(0,0,0,.45); border: 1px solid var(--line); padding: 11px 14px; border-radius: 12px; display: block; width: 100%; overflow-x: auto; white-space: nowrap; }
+  .plat code b { color: var(--green); font-weight: 400; }
+  .plat .glyph { position: absolute; right: -30px; top: -30px; width: 220px; height: 220px; opacity: .06; color: var(--ink); }
+
+  /* FAQ (ref /1, /5) */
+  details { border-bottom: 1px solid var(--line-2); }
+  details:first-of-type { border-top: 1px solid var(--line-2); }
+  summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 26px 0; font-size: 20px; font-weight: 500; letter-spacing: -.025em; }
+  summary::-webkit-details-marker { display: none; }
+  summary .pm { position: relative; width: 16px; height: 16px; flex: none; }
+  summary .pm::before, summary .pm::after { content: ""; position: absolute; left: 0; top: 7.25px; width: 16px; height: 1.5px; background: var(--ink); transition: transform .3s var(--ease); }
+  summary .pm::after { transform: rotate(90deg); }
+  details[open] summary .pm::after { transform: rotate(0); }
+  details .a { padding: 0 40px 28px 0; color: var(--ink-2); max-width: 620px; font-size: 16px; }
+  details .a code { font-family: var(--mono); font-size: 13.5px; color: var(--ink); }
+
+  /* closing statement */
+  .closer { padding: 190px 0 150px; text-align: center; position: relative; }
+  .closer h2 { font-size: clamp(56px, 9vw, 132px); max-width: 12ch; margin: 0 auto; }
+  .closer .ctas { margin-top: 44px; }
+
+  footer { border-top: 1px solid var(--line); }
+  footer .wrap { display: flex; justify-content: space-between; align-items: center; height: 104px; }
+  footer .links { gap: 28px; }
+
+  /* reveal on scroll */
+  .rv { opacity: 0; transform: translateY(24px); transition: opacity 1s var(--ease), transform 1s var(--ease); }
+  .rv.in { opacity: 1; transform: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .trace.live { animation: none; stroke-dashoffset: 0; }
+    .band .row { animation: none; }
+    .rv { opacity: 1; transform: none; transition: none; }
+    html { scroll-behavior: auto; }
+  }
+  @media (max-width: 980px) {
+    .links.nav { display: none; }
+    .note { display: none; }
+    .split { grid-template-columns: 1fr; gap: 48px; }
+    .sticky { position: static; }
+    .stats { grid-template-columns: 1fr 1fr; }
+    .stat:nth-child(2) { border-right: 0; }
+    .stat:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+    .platforms { grid-template-columns: 1fr; }
+    .tag.hide-sm { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="top" id="top">
+  <div class="wrap">
+    <a href="#" class="brand" aria-label="Lifeline home">
+      <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#1ed760"/><path d="M5 17h5.5l2.5-6 4 12 3-9 1.8 3H27" stroke="#04140a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Lifeline
+    </a>
+    <div class="links nav">
+      <a href="#how">How it works</a>
+      <a href="#download">Download</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/Ravin06/Lifeline">GitHub</a>
+    </div>
+    <a class="btn ghost" href="https://github.com/Ravin06/Lifeline/releases/latest">Download
+      <svg viewBox="0 0 16 16" fill="none"><path d="M4.5 11.5l7-7M5.5 4.5h6v6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <span class="eyebrow rv"><b>v1.3</b> Now VPN-aware — ProtonVPN, WireGuard, Nord &amp; more</span>
+    <h1 class="rv">Your PC never stays <span class="serif">offline.</span></h1>
+    <p class="lede rv">Lifeline sits in your tray, notices a dead connection in seconds, and revives your Wi-Fi before Tailscale ever marks you down.</p>
+    <div class="ctas rv">
+      <a class="btn primary" href="https://github.com/Ravin06/Lifeline/releases/latest">Download for Windows
+        <svg viewBox="0 0 16 16" fill="none"><path d="M4.5 11.5l7-7M5.5 4.5h6v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+      <a class="btn text" href="#how"><span class="ring"><svg viewBox="0 0 16 16" fill="none"><path d="M8 3v10M4 9l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>See how it works</a>
+    </div>
+    <div class="meta mono rv"><span>Free &amp; open source</span><span>Windows + Linux</span><span>~2&nbsp;MB, written in Rust</span></div>
+  </div>
+
+  <!-- heartbeat: healthy → drop → flatline → revive -->
+  <div class="pulse" aria-hidden="true">
+    <svg viewBox="0 0 1440 260" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="traceGrad" gradientUnits="userSpaceOnUse" x1="0" x2="1440" y1="0" y2="0">
+          <stop offset="0" stop-color="#1ed760" stop-opacity="0"/>
+          <stop offset=".12" stop-color="#1ed760"/>
+          <stop offset=".40" stop-color="#1ed760"/>
+          <stop offset=".46" stop-color="#ff5a5f"/>
+          <stop offset=".62" stop-color="#ff5a5f"/>
+          <stop offset=".68" stop-color="#c084fc"/>
+          <stop offset=".76" stop-color="#1ed760"/>
+          <stop offset="1" stop-color="#1ed760" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path id="beat" class="trace base" d="M0 150 H120 l14 -10 10 10 H220 l10 -50 16 110 14 -90 10 30 H380 l14 -10 10 10 H470 l10 -50 16 110 14 -90 10 30 H620 l10 40 H900 l10 -30 H960 l8 -90 16 160 14 -120 10 50 H1080 l14 -10 10 10 H1160 l10 -50 16 110 14 -90 10 30 H1440"/>
+      <path class="trace live" d="M0 150 H120 l14 -10 10 10 H220 l10 -50 16 110 14 -90 10 30 H380 l14 -10 10 10 H470 l10 -50 16 110 14 -90 10 30 H620 l10 40 H900 l10 -30 H960 l8 -90 16 160 14 -120 10 50 H1080 l14 -10 10 10 H1160 l10 -50 16 110 14 -90 10 30 H1440" stroke="url(#traceGrad)"/>
+    </svg>
+    <span class="tag hide-sm" style="left:20%;top:30px"><i style="background:var(--green)"></i>Healthy <span class="t">12 ms</span></span>
+    <span class="tag" style="left:52%;top:212px"><i style="background:var(--red)"></i>Connection lost <span class="t">02:14:07</span></span>
+    <span class="tag" style="left:67%;top:8px"><i style="background:var(--purple)"></i>Reviving Wi-Fi <span class="t">attempt 1</span></span>
+    <span class="tag hide-sm" style="left:84%;top:52px"><i style="background:var(--green)"></i>Back online <span class="t">in 14 s</span></span>
+  </div>
+
+  <div class="wrap">
+    <div class="shot rv">
+      <div class="note a">
+        <div class="k">Probes · every 15 s</div>
+        TCP 443 · DNS · HTTP<br>Tailscale control plane
+        <svg class="spark" width="190" height="34" viewBox="0 0 190 34" fill="none"><path d="M0 22 L18 20 L34 24 L50 14 L66 18 L82 12 L98 16 L114 10 L130 15 L146 9 L162 13 L190 8" stroke="#1ed760" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </div>
+      <div class="note b">
+        <div class="k"><svg width="12" height="12" viewBox="0 0 24 24"><g fill="#fff"><circle cx="4.5" cy="4.5" r="2.6" opacity=".25"/><circle cx="12" cy="4.5" r="2.6" opacity=".25"/><circle cx="19.5" cy="4.5" r="2.6" opacity=".25"/><circle cx="4.5" cy="12" r="2.6"/><circle cx="12" cy="12" r="2.6"/><circle cx="19.5" cy="12" r="2.6"/><circle cx="4.5" cy="19.5" r="2.6" opacity=".25"/><circle cx="12" cy="19.5" r="2.6"/><circle cx="19.5" cy="19.5" r="2.6" opacity=".25"/></g></svg>Tailscale</div>
+        <div class="big">Reachable</div>
+      </div>
+      <div class="note c">
+        <div class="k">Downtime saved this week</div>
+        <div class="big">2 h 41 m</div>
+      </div>
+      <div class="frame">
+        <div class="bar"><i></i><i></i><i></i><span class="mono">Lifeline — Overview</span></div>
+        <img src="overview.png" alt="The Lifeline dashboard: status, live latency chart, uptime gauge and downtime by hour">
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="band" aria-label="What Lifeline checks">
+  <div class="row">
+    <!-- duplicated for a seamless loop -->
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>TCP 443 handshakes <em>1.1.1.1 · 8.8.8.8 · 9.9.9.9</em></div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>DNS resolution</div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>Captive portals <em>HTTP</em></div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>Tailscale control plane</div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>VPN grace period</div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>Instant link-drop events</div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>TCP 443 handshakes <em>1.1.1.1 · 8.8.8.8 · 9.9.9.9</em></div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>DNS resolution</div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>Captive portals <em>HTTP</em></div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>Tailscale control plane</div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>VPN grace period</div>
+    <div class="item"><svg viewBox="0 0 20 20"><path d="M10 0l2.4 7.6L20 10l-7.6 2.4L10 20l-2.4-7.6L0 10l7.6-2.4z" fill="currentColor"/></svg>Instant link-drop events</div>
+  </div>
+</div>
+
+<section id="how">
+  <div class="wrap split">
+    <div class="sticky rv">
+      <span class="mono">How it works</span>
+      <h2 style="margin-top:18px">Four states. <span class="serif">Zero</span> babysitting.</h2>
+      <p class="sub">Ping lies. Lifeline asks the questions that matter — can I open a real connection, resolve a name, reach the Tailscale control plane — and acts the moment the answer is no.</p>
+    </div>
+    <ol class="steps">
+      <li class="rv"><span class="n">01</span><div><h3>Healthy</h3><p>Quiet probes every 10–30 seconds, plus an instant check the moment Windows or NetworkManager reports the link dropped.</p></div><span class="st" style="color:var(--green)">Online</span></li>
+      <li class="rv"><span class="n">02</span><div><h3>Suspect</h3><p>One failed round isn't an outage. Lifeline re-probes fast to rule out a blip before it touches anything.</p></div><span class="st" style="color:var(--amber)">Limited</span></li>
+      <li class="rv"><span class="n">03</span><div><h3>Down</h3><p>Confirmed. If a VPN like ProtonVPN is mid-reconnect, Lifeline gives it a grace period instead of yanking the radio out from under it.</p></div><span class="st" style="color:var(--red)">Offline</span></li>
+      <li class="rv"><span class="n">04</span><div><h3>Revive</h3><p>Radio off, radio on, rejoin your network — retried every 30 seconds, escalating to an adapter restart when it has admin rights.</p></div><span class="st" style="color:var(--purple)">Reviving</span></li>
+    </ol>
+  </div>
+
+  <div class="wrap">
+    <div class="stats rv">
+      <div class="stat"><div class="v">30<small>s</small></div><p>between revive attempts until you're back</p></div>
+      <div class="stat"><div class="v">4</div><p>independent probes — not just ping</p></div>
+      <div class="stat"><div class="v">0</div><p>clicks once it's running in your tray</p></div>
+      <div class="stat"><div class="v">2<small>MB</small></div><p>of Rust. Portable, no installer</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="wrap">
+    <div class="rv" style="max-width:720px">
+      <span class="mono">Download</span>
+      <h2 style="margin-top:18px">On your desk, <span class="serif">and</span> in your rack.</h2>
+    </div>
+    <div class="platforms">
+      <div class="plat rv">
+        <svg class="glyph" viewBox="0 0 24 24" fill="currentColor"><path d="M0 3.5l9.8-1.3v9.4H0zM11 2l13-1.9v11.4H11zM0 12.6h9.8V22L0 20.6zM11 12.6h13V24l-13-1.8z"/></svg>
+        <span class="mono">Windows 10 / 11</span>
+        <h3>Tray app</h3>
+        <p>Lives next to your clock. A colour-coded icon, a compact dashboard with live charts, and a toast when it saves you.</p>
+        <div class="foot">
+          <a class="btn primary" href="https://github.com/Ravin06/Lifeline/releases/latest">Get Lifeline.exe
+            <svg viewBox="0 0 16 16" fill="none"><path d="M4.5 11.5l7-7M5.5 4.5h6v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+          <span class="mono">x64 · portable</span>
+        </div>
+      </div>
+      <div class="plat rv">
+        <svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="M6 9l3 3-3 3M11 15h6"/></svg>
+        <span class="mono">Linux · arm64 + x86_64</span>
+        <h3>systemd daemon</h3>
+        <p>Built for headless boxes like the DGX Spark. NetworkManager-native, with a local dashboard on port 7878.</p>
+        <div class="foot">
+          <code><b>$</b> curl -LO https://github.com/Ravin06/Lifeline/releases/latest/download/lifeline-linux-arm64.tar.gz</code>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap split">
+    <div class="rv">
+      <span class="mono">FAQ</span>
+      <h2 style="margin-top:18px">Good to <span class="serif">know.</span></h2>
+    </div>
+    <div class="rv">
+      <details open><summary>Why not just ping?<span class="pm"></span></summary><div class="a">A router can answer ping while the internet behind it is dead, and captive portals answer everything. Lifeline opens real TCP connections, resolves DNS and checks for captive-portal redirects, so "online" means online.</div></details>
+      <details><summary>Does it work with ProtonVPN or another VPN?<span class="pm"></span></summary><div class="a">Yes. When a VPN tunnel is up, Lifeline waits a grace period (60&nbsp;s by default, <code>vpn_grace_secs</code>) so the VPN can reconnect on its own before Wi-Fi is cycled — no more "can't connect" complaints from your VPN client.</div></details>
+      <details><summary>Will it fight Tailscale?<span class="pm"></span></summary><div class="a">No — it's on Tailscale's side. Tailscale's adapter is never mistaken for a VPN, and its control plane is one of the probes, so you know whether your machine is reachable from your tailnet.</div></details>
+      <details><summary>Does it need admin?<span class="pm"></span></summary><div class="a">No. Toggling the Wi-Fi radio works as a normal user. With admin rights it can also restart the adapter as a last resort.</div></details>
+      <details><summary>Is it free?<span class="pm"></span></summary><div class="a">Free and open source. Read every line on GitHub.</div></details>
+    </div>
+  </div>
+</section>
+
+<div class="closer">
+  <div class="wrap">
+    <h2 class="rv">Stop restarting your <span class="serif">router.</span></h2>
+    <div class="ctas rv">
+      <a class="btn primary" href="https://github.com/Ravin06/Lifeline/releases/latest">Download Lifeline
+        <svg viewBox="0 0 16 16" fill="none"><path d="M4.5 11.5l7-7M5.5 4.5h6v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+      <a class="btn ghost" href="https://github.com/Ravin06/Lifeline">Star on GitHub</a>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <div class="wrap">
+    <a href="#" class="brand" style="font-size:18px">
+      <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#1ed760"/><path d="M5 17h5.5l2.5-6 4 12 3-9 1.8 3H27" stroke="#04140a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Lifeline
+    </a>
+    <div class="links" style="font-size:13.5px">
+      <a href="#how">How it works</a>
+      <a href="#download">Download</a>
+      <a href="#faq">FAQ</a>
+      <a href="#top">Back to top ↑</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  const nav = document.querySelector('nav.top');
+  addEventListener('scroll', () => nav.classList.toggle('scrolled', scrollY > 8), { passive: true });
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .12 });
+  document.querySelectorAll('.rv').forEach((el, i) => { el.style.transitionDelay = (i % 4) * 70 + 'ms'; io.observe(el); });
+</script>
+</body>
+</html>
