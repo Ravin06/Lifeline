@@ -101,6 +101,18 @@ fn diagnose() {
     out += &format!("wifi: {:#?}\n", wifi::primary());
     out += &format!("radio access: {:?}\n", wifi::radio_access());
     out += &format!("vpn: {:?}\n", crate::vpn::active());
+    {
+        use crate::forensics::plat;
+        let alias = wifi::primary().map(|w| w.alias).unwrap_or_default();
+        let link = plat::link(&alias);
+        out += &format!("power: {:?}\nradios: {:?}\nlink: {:?}\n", plat::power(), plat::radio(), link);
+        if let Some(g) = &link.gateway {
+            out += &format!("router answers: {}\n", plat::gateway_alive(g));
+        }
+        out += &format!("boot: {}\nlast heartbeat: {:?}\n", plat::boot_time_ms(), crate::forensics::read_heartbeat());
+        let day = chrono::Local::now().timestamp_millis() - 3 * 86_400_000;
+        out += &format!("system events (3 days): {:?}\n", plat::system_events(day));
+    }
     out += &format!("radio off: {}\nadmin: {}\nautostart: {}\n", wifi::radio_is_off(), sys::is_admin(), sys::autostart_enabled());
     let path = config::data_dir().join("diagnose.txt");
     let _ = std::fs::write(&path, out);
@@ -356,6 +368,7 @@ pub fn main() {
                     }
                     let _ = cmd_tx.send(Cmd::Refresh);
                 } else if id == m_quit.id() {
+                    crate::forensics::mark_clean_exit();
                     app.take();
                     tray.take();
                     *control_flow = ControlFlow::Exit;

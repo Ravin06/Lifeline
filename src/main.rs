@@ -10,6 +10,7 @@
 #[cfg(windows)]
 mod art;
 mod config;
+mod forensics;
 mod probe;
 mod vpn;
 mod watchdog;

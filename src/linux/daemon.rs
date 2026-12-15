@@ -191,4 +191,15 @@ fn diagnose() {
     println!("wifi:          {:#?}", wifi::primary());
     println!("nm permissions:{:?}", wifi::radio_access());
     println!("radio off:     {}", wifi::radio_is_off());
+    use crate::forensics::plat;
+    let dev = wifi::primary().map(|w| w.id).unwrap_or_default();
+    let link = plat::link(&dev);
+    println!("power:         {:?}", plat::power());
+    println!("radios:        {:?}", plat::radio());
+    println!("link:          {link:?}");
+    if let Some(g) = &link.gateway {
+        println!("router answers:{}", plat::gateway_alive(g));
+    }
+    println!("last drop:     {:?}", plat::last_disconnect(&dev, Duration::from_secs(86_400)));
+    println!("heartbeat:     {:?}", crate::forensics::read_heartbeat());
 }

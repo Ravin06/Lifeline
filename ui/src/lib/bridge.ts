@@ -15,10 +15,25 @@ export interface Sample {
   t: number // unix ms
   ms: number | null // null = failed check
 }
+export type CauseKind = "user" | "wake" | "wifi" | "router" | "upstream" | "dns" | "vpn" | "host" | "unknown"
+export interface Cause {
+  kind: CauseKind
+  /** One short line, e.g. "Wi-Fi was switched off on this PC". */
+  title: string
+  /** The facts behind it. */
+  evidence: string[]
+}
 export interface Outage {
   start: number
   end: number | null
   attempts: number
+  cause?: Cause | null
+}
+/** What happened while Lifeline wasn't running (shutdown, crash, flat battery…). */
+export interface Gap extends Cause {
+  from: number
+  to: number
+  level: "info" | "warn" | "bad"
 }
 export interface LogEvent {
   t: number
@@ -42,7 +57,12 @@ export interface State {
   detail: string
   latencyMs: number | null
   tailscaleOk: boolean | null
-  wifi: { ssid: string | null; adapter: string; alias: string; connected: boolean } | null
+  wifi: {
+    ssid: string | null
+    adapter: string
+    alias: string
+    connected: boolean
+  } | null
   uptimePct: number
   recoveries: number
   attempts: number
@@ -63,6 +83,7 @@ export interface State {
   vpn?: string | null
   /** Seconds left while Lifeline waits for the VPN to reconnect. */
   vpnWaitSecs?: number | null
+  lastSession?: Gap | null
 }
 
 export type Command =
@@ -138,13 +159,56 @@ const demo = (() => {
     const t = now - i * 15_000
     latency = Math.max(4, Math.min(60, latency + (Math.random() - 0.5) * 6))
     const down = i > 150 && i < 162
-    samples.push({ t, ms: down ? null : Math.round(latency + (i % 37 === 0 ? 30 : 0)) })
+    samples.push({
+      t,
+      ms: down ? null : Math.round(latency + (i % 37 === 0 ? 30 : 0)),
+    })
   }
   const outages: Outage[] = [
-    { start: now - 40 * 60_000, end: now - 37 * 60_000, attempts: 3 },
-    { start: now - 5.2 * H, end: now - 4.8 * H, attempts: 41 },
-    { start: now - 11.5 * H, end: now - 11.45 * H, attempts: 1 },
-    { start: now - 19 * H, end: now - 18.7 * H, attempts: 33 },
+    {
+      start: now - 40 * 60_000,
+      end: now - 37 * 60_000,
+      attempts: 3,
+      cause: {
+        kind: "wifi",
+        title: 'Dropped from "HomeNetwork-5G"',
+        evidence: [
+          "Reported at 14:02:11: The network disconnected this PC",
+          "Signal was 78% on the last good check",
+          "Signal was fine, so the network most likely kicked this PC off",
+        ],
+      },
+    },
+    {
+      start: now - 5.2 * H,
+      end: now - 4.8 * H,
+      attempts: 41,
+      cause: {
+        kind: "upstream",
+        title: "The internet behind the router went down",
+        evidence: ["The router at 192.168.1.1 answers, so Wi-Fi is fine: the provider or the router's internet link is down"],
+      },
+    },
+    {
+      start: now - 11.5 * H,
+      end: now - 11.45 * H,
+      attempts: 0,
+      cause: {
+        kind: "user",
+        title: "Wi-Fi was switched off on this PC",
+        evidence: ["The Wi-Fi radio is off and Lifeline didn't do it: Quick Settings, a hotkey or another app"],
+      },
+    },
+    {
+      start: now - 19 * H,
+      end: now - 18.7 * H,
+      attempts: 33,
+      cause: {
+        kind: "wifi",
+        title: 'Wi-Fi signal faded on "HomeNetwork-5G"',
+        evidence: ["Signal was 18% on the last good check", "PC was on battery at 41%"],
+      },
+    },
   ]
   const ev = (minsAgo: number, level: LogEvent["level"], text: string): LogEvent => ({
     t: now - minsAgo * 60_000,
@@ -169,7 +233,12 @@ const demo = (() => {
     detail: "Every check passing",
     latencyMs: 14,
     tailscaleOk: true,
-    wifi: { ssid: "HomeNetwork-5G", adapter: "Intel(R) Wi-Fi 6E AX211 160MHz", alias: "Wi-Fi", connected: true },
+    wifi: {
+      ssid: "HomeNetwork-5G",
+      adapter: "Intel(R) Wi-Fi 6E AX211 160MHz",
+      alias: "Wi-Fi",
+      connected: true,
+    },
     uptimePct: 96.84,
     recoveries: 4,
     attempts: 0,
@@ -197,6 +266,23 @@ const demo = (() => {
     dataDir: "/var/lib/lifeline",
     vpn: new URLSearchParams(location.search).has("vpn") ? "ProtonVPN" : null,
     vpnWaitSecs: null,
+    lastSession: {
+      from: now - 26.6 * H,
+      to: started,
+      level: "bad",
+      kind: "host",
+      title: "The battery most likely ran out",
+      evidence: [
+        "The OS didn't shut down cleanly and the battery was nearly empty",
+        "Last heard from Lifeline " +
+          new Date(now - 26.6 * H).toLocaleString([], {
+            weekday: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        "At that point the PC was on battery at 4%",
+      ],
+    },
   }
   // ?mood=offline etc. previews other states.
   const forced = new URLSearchParams(location.search).get("mood") as Mood | null
@@ -205,15 +291,33 @@ const demo = (() => {
       ...s,
       mood: forced,
       headline: forced === "offline" ? "Offline 6m 12s · retry in 18s" : "Reviving Wi-Fi (attempt 13)…",
-      detail: "Internet unreachable",
+      detail: 'Dropped from "HomeNetwork-5G"',
+      outages: [
+        {
+          start: now - 372_000,
+          end: null,
+          attempts: 13,
+          cause: {
+            kind: "wifi",
+            title: 'Dropped from "HomeNetwork-5G"',
+            evidence: [
+              "Reported at 14:02:11: The network disconnected this PC",
+              "Signal was 78% on the last good check",
+              "Signal was fine, so the network most likely kicked this PC off",
+            ],
+          },
+        },
+        ...outages,
+      ],
       latencyMs: null,
       tailscaleOk: false,
       attempts: 13,
       outageSecs: 372,
       nextRetrySecs: 18,
-      samples: [...samples.slice(25), ...Array.from({ length: 25 }, (_, i) => ({ t: now + i, ms: null }))].map(
-        (x, i, a) => ({ ...x, t: now - (a.length - 1 - i) * 15_000 }),
-      ),
+      samples: [...samples.slice(25), ...Array.from({ length: 25 }, (_, i) => ({ t: now + i, ms: null }))].map((x, i, a) => ({
+        ...x,
+        t: now - (a.length - 1 - i) * 15_000,
+      })),
     }
   }
 
@@ -237,7 +341,12 @@ const demo = (() => {
       return () => clearInterval(id)
     },
     handle(c: Command) {
-      if (c.cmd === "pause") s = { ...s, mood: c.value ? "paused" : "online", headline: c.value ? "Paused" : "Online" }
+      if (c.cmd === "pause")
+        s = {
+          ...s,
+          mood: c.value ? "paused" : "online",
+          headline: c.value ? "Paused" : "Online",
+        }
       if (c.cmd === "autostart") s = { ...s, autostart: c.value }
       if (c.cmd === "saveSettings") s = { ...s, settings: c.value }
       window.__lifelineUpdate?.(s)

@@ -63,6 +63,13 @@ Each attempt switches the Wi-Fi radio off and on (the same switch as Quick Setti
 rights needed), reconnects to the last network that worked, then waits for the internet.
 Run as admin and every 3rd attempt also restarts the whole adapter.
 
+### 🔍 Tells you *why* it went down
+Every outage gets a cause, worked out before Lifeline touches anything:
+you switched Wi-Fi off, the network kicked you off, the signal faded, the router stopped
+handing out addresses, or the router is fine and your provider is down.
+And if Lifeline itself was cut off, it explains the gap when it starts again: a shutdown,
+a Windows Update restart, a crash, or a battery that ran flat.
+
 ### 🫀 Lives in the tray
 A heartbeat icon that changes colour, and animates while it's reviving.
 Windows notifications tell you when the connection drops and when it's back.
@@ -113,7 +120,22 @@ stateDiagram-v2
 3. Watch for up to ~25 s for the internet to come back.
 4. Every 3rd attempt, if running as administrator, **restart the adapter** instead (`netsh interface set interface`).
 
-Lifeline always makes sure the radio ends up **on**, even if a step fails.
+Lifeline always makes sure the radio ends up **on**, even if a step fails, including when
+someone switched it off on purpose.
+
+**Finding the cause:** when an outage is confirmed, Lifeline first collects evidence:
+- the radio state and airplane mode
+- the reason Windows or NetworkManager gave for the disconnect, and the signal strength on the last good check
+- whether the adapter has an address
+- whether the router answers (only used if it answered while things were working)
+- whether the PC just woke from sleep
+
+The cause and its evidence show up in **Activity → Outages** (tap one) and in the notification.
+
+**After a gap:** Lifeline writes a small heartbeat (time, battery level, boot time) every few seconds.
+If it starts and the last heartbeat wasn't a clean quit, it checks the Windows System event log
+(Linux: the journal) and the last battery reading. It then reports whether the PC was shut down,
+restarted for updates, crashed or lost power, or ran out of battery.
 
 **With a VPN on:** if the internet drops while Wi-Fi is still connected and a VPN tunnel is up,
 the VPN is usually just reconnecting (or its kill switch is blocking traffic until it does).
@@ -238,6 +260,24 @@ The data folder also holds `lifeline.log`. `Lifeline.exe --diagnose` (Windows) a
 While it's online, Lifeline never touches Wi-Fi. It only acts once the internet has been
 unreachable for two checks in a row. If you want Wi-Fi off for a while, click
 <b>Pause</b> in the tray menu or the dashboard.
+</details>
+
+<details>
+<summary><b>How does it know why the connection went down?</b></summary>
+<br>
+At the moment of the drop it checks:
+- the Wi-Fi radio and airplane mode
+- the disconnect reason Windows or NetworkManager reported
+- the signal strength just before the drop
+- whether the adapter has an address
+- whether the router still answers
+- whether the PC had just woken from sleep
+
+A drop with good signal and a reason from the access point means the network kicked you off.
+A router that answers while the internet doesn't points to your provider.
+If the PC itself went down, the next start reads the event log and the last battery level it saw.
+That tells a normal shutdown or update restart apart from a crash, a power cut or a flat battery.
+Everything stays on your machine.
 </details>
 
 <details>

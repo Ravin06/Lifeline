@@ -29,6 +29,8 @@ pub struct WifiInfo {
     pub connected: bool,
     pub ssid: Option<String>,
     pub profile: Option<String>,
+    /// Signal quality, 0–100.
+    pub signal: Option<u8>,
 }
 
 struct Wlan(HANDLE);
@@ -88,6 +90,7 @@ pub fn primary() -> Option<WifiInfo> {
                 connected: it.isState == wlan_interface_state_connected,
                 ssid: None,
                 profile: None,
+                signal: None,
             };
             if info.connected {
                 let mut size = 0u32;
@@ -107,6 +110,7 @@ pub fn primary() -> Option<WifiInfo> {
                     if !prof.is_empty() {
                         info.profile = Some(prof);
                     }
+                    info.signal = Some(attrs.wlanAssociationAttributes.wlanSignalQuality.min(100) as u8);
                     let s = &attrs.wlanAssociationAttributes.dot11Ssid;
                     let len = (s.uSSIDLength as usize).min(32);
                     if len > 0 {

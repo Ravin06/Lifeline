@@ -21,6 +21,8 @@ pub struct WifiInfo {
     pub connected: bool,
     pub ssid: Option<String>,
     pub profile: Option<String>,
+    /// Signal quality, 0–100.
+    pub signal: Option<u8>,
 }
 
 fn run(program: &str, args: &[&str]) -> Result<String, String> {
@@ -62,13 +64,13 @@ fn split_terse(line: &str) -> Vec<String> {
     fields
 }
 
-fn active_ssid(dev: &str) -> Option<String> {
-    let out = nmcli(&["-t", "-f", "ACTIVE,SSID", "device", "wifi", "list", "ifname", dev, "--rescan", "no"]).ok()?;
+/// SSID and signal (0–100) of the network `dev` is on.
+fn active_network(dev: &str) -> Option<(Option<String>, Option<u8>)> {
+    let out = nmcli(&["-t", "-f", "ACTIVE,SSID,SIGNAL", "device", "wifi", "list", "ifname", dev, "--rescan", "no"]).ok()?;
     out.lines()
         .map(split_terse)
         .find(|f| f.first().map(String::as_str) == Some("yes"))
-        .and_then(|f| f.get(1).cloned())
-        .filter(|s| !s.is_empty())
+        .map(|f| (f.get(1).cloned().filter(|s| !s.is_empty()), f.get(2).and_then(|s| s.parse().ok())))
 }
 
 fn product(dev: &str) -> String {
@@ -93,13 +95,16 @@ pub fn primary() -> Option<WifiInfo> {
             connected: f[2].starts_with("connected"),
             ssid: None,
             profile: Some(f[3].clone()).filter(|p| !p.is_empty() && p != "--"),
+            signal: None,
         })
         .collect();
     found.sort_by_key(|i| !i.connected);
     let mut info = found.into_iter().next()?;
     info.description = product(&info.id);
     if info.connected {
-        info.ssid = active_ssid(&info.id).or_else(|| info.profile.clone());
+        let (ssid, signal) = active_network(&info.id).unwrap_or_default();
+        info.ssid = ssid.or_else(|| info.profile.clone());
+        info.signal = signal;
     }
     Some(info)
 }

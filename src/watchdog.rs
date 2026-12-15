@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use chrono::{DateTime, Local};
 
 use crate::config::{self, Config};
+use crate::forensics::{self, plat, Cause, Facts, Gap, Power};
 use crate::probe::{self, Health, Report};
 use crate::{sys, vpn, wifi};
 use serde_json::json;
@@ -68,6 +69,8 @@ pub struct Outage {
     pub start: DateTime<Local>,
     pub end: Option<DateTime<Local>>,
     pub attempts: u32,
+    /// Why it went down, worked out when it started.
+    pub cause: Option<Cause>,
 }
 
 pub struct Watchdog {
@@ -92,6 +95,21 @@ pub struct Watchdog {
     /// Whether "Connection lost" was announced, so "Back online" is too.
     loss_notified: bool,
     vpn: Option<String>,
+    /// Disconnects reported before this were caused by Lifeline itself.
+    own_toggle_until: Option<DateTime<Local>>,
+    /// When the PC last woke from sleep.
+    woke_at: Option<Instant>,
+    /// Network and signal on the last good check.
+    last_good_ssid: Option<String>,
+    last_good_signal: Option<u8>,
+    power: Power,
+    /// Whether the router answers ping/web while things are healthy. Some
+    /// (campus, mesh, ISP-managed) routers never do, and then "the router
+    /// didn't answer" during an outage proves nothing.
+    router_baseline: Option<(String, bool)>,
+    last_beat: Option<Instant>,
+    /// What happened while Lifeline wasn't running, if worth telling.
+    gap: Option<Gap>,
 
     wifi: Option<wifi::WifiInfo>,
     last_profile: Option<String>,
@@ -139,6 +157,14 @@ impl Watchdog {
             vpn_wait_until: None,
             loss_notified: false,
             vpn: None,
+            own_toggle_until: None,
+            woke_at: None,
+            last_good_ssid: None,
+            last_good_signal: None,
+            power: Power::default(),
+            router_baseline: None,
+            last_beat: None,
+            gap: None,
             wifi: None,
             last_profile: last_profile.filter(|s| !s.is_empty()),
             is_admin: sys::is_admin(),
@@ -287,6 +313,9 @@ impl Watchdog {
             }
             (_, Some(Health::Online)) => "Every check passing".to_string(),
             (_, Some(Health::Limited(why))) => why.clone(),
+            (Mood::Offline | Mood::Limited, _) if self.current_cause().is_some() => {
+                self.current_cause().map(|c| c.title.clone()).unwrap_or_default()
+            }
             (_, Some(Health::Offline)) => "Internet unreachable".to_string(),
             (_, None) => "Running the first check…".to_string(),
         };
@@ -297,7 +326,7 @@ impl Watchdog {
         let outages: Vec<_> = self
             .outages
             .iter()
-            .map(|o| json!({ "start": o.start.timestamp_millis(), "end": o.end.map(|e| e.timestamp_millis()), "attempts": if o.end.is_none() { self.attempts } else { o.attempts } }))
+            .map(|o| json!({ "start": o.start.timestamp_millis(), "end": o.end.map(|e| e.timestamp_millis()), "attempts": if o.end.is_none() { self.attempts } else { o.attempts }, "cause": o.cause }))
             .collect();
         let events: Vec<_> = self
             .events
@@ -330,6 +359,7 @@ impl Watchdog {
             "dataDir": config::data_dir().display().to_string(),
             "admin": self.is_admin,
             "vpn": self.vpn,
+            "lastSession": self.gap,
             "vpnWaitSecs": self.vpn_wait_until.map(|t| t.saturating_duration_since(Instant::now()).as_secs()),
         })
         .to_string()
@@ -347,6 +377,8 @@ impl Watchdog {
     // ---- main loop ----------------------------------------------------------
 
     pub fn run(mut self) {
+        self.explain_previous_session();
+        plat::watch_disconnects();
         self.publish();
         loop {
             // Wake at least every second while offline so the countdown in
@@ -355,7 +387,15 @@ impl Watchdog {
             if self.phase == Phase::Down {
                 wait = wait.min(Duration::from_secs(1));
             }
-            match self.rx.recv_timeout(wait) {
+            let before = SystemTime::now();
+            let res = self.rx.recv_timeout(wait);
+            // The process doesn't run while the PC sleeps, so a wait that took
+            // far longer on the wall clock than asked for means it slept.
+            let took = SystemTime::now().duration_since(before).unwrap_or_default();
+            if took > wait + Duration::from_secs(45) {
+                self.on_wake(took.saturating_sub(wait));
+            }
+            match res {
                 Ok(cmd) => self.handle(cmd),
                 Err(RecvTimeoutError::Timeout) => {
                     if Instant::now() >= self.next_check {
@@ -366,6 +406,89 @@ impl Watchdog {
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             }
+        }
+    }
+
+    fn on_wake(&mut self, slept: Duration) {
+        let from = Local::now() - chrono::Duration::from_std(slept).unwrap_or_default();
+        self.event("info", format!("PC was asleep for {} (since {}).", fmt_dur(slept), from.format("%H:%M")));
+        self.woke_at = Some(Instant::now());
+        // Give Wi-Fi a moment to come back by itself before judging.
+        self.next_check = Instant::now() + Duration::from_secs(5);
+        if self.phase == Phase::Down && !self.reviving {
+            self.next_revive = Some(Instant::now() + Duration::from_secs(20));
+        }
+    }
+
+    fn woke_recently(&self, within: Duration) -> bool {
+        self.woke_at.is_some_and(|w| w.elapsed() < within)
+    }
+
+    /// If Lifeline didn't exit cleanly last time, work out what happened
+    /// in between (shutdown, crash, flat battery...) and log it.
+    fn explain_previous_session(&mut self) {
+        let Some(hb) = forensics::read_heartbeat() else {
+            forensics::beat(plat::power(), false);
+            return;
+        };
+        let now = Local::now().timestamp_millis();
+        let events = if hb.clean { Vec::new() } else { plat::system_events(hb.t - 120_000) };
+        if let Some(g) = forensics::explain_gap(&hb, now, plat::boot_time_ms(), &events) {
+            let away = fmt_dur(Duration::from_millis((g.to - g.from).max(0) as u64));
+            self.event(g.level, format!("While Lifeline wasn't running ({away}): {}.", g.cause.title));
+            self.event("info", format!("Why: {}.", g.cause.evidence.join("; ")));
+            self.gap = Some(g);
+        }
+        forensics::beat(plat::power(), false);
+    }
+
+    /// Once per router, while online: does it answer at all?
+    fn learn_router(&mut self) {
+        let Some(w) = self.wifi.as_ref().filter(|w| w.connected) else { return };
+        let dev = if w.alias.is_empty() { w.description.clone() } else { w.alias.clone() };
+        let Some(gw) = plat::link(&dev).gateway else { return };
+        if self.router_baseline.as_ref().is_some_and(|(g, _)| *g == gw) {
+            return;
+        }
+        let alive = plat::gateway_alive(&gw);
+        self.router_baseline = Some((gw, alive));
+    }
+
+    fn current_cause(&self) -> Option<&Cause> {
+        self.outages.front().filter(|o| o.end.is_none()).and_then(|o| o.cause.as_ref())
+    }
+
+    /// Gathers the evidence for an outage that just started. Must run before
+    /// Lifeline touches Wi-Fi.
+    fn gather_facts(&self, r: &Report) -> Facts {
+        let radio = plat::radio();
+        let w = self.wifi.as_ref();
+        let dev = w.map(|w| if w.alias.is_empty() { w.description.clone() } else { w.alias.clone() }).unwrap_or_default();
+        let connected = w.is_some_and(|w| w.connected);
+        let link = if connected { plat::link(&dev) } else { Default::default() };
+        let gateway_alive = match (&link.gateway, connected) {
+            (Some(g), true) => match &self.router_baseline {
+                Some((bg, false)) if bg == g => None, // never answers anyway
+                _ => Some(plat::gateway_alive(g)),
+            },
+            _ => None,
+        };
+        let disconnect = plat::last_disconnect(&dev, Duration::from_secs(180))
+            .filter(|d| self.own_toggle_until.is_none_or(|t| d.at > t));
+        Facts {
+            radio,
+            adapter_present: w.is_some(),
+            wifi_connected: connected,
+            ssid: w.and_then(|w| w.ssid.clone()),
+            last_ssid: self.last_good_ssid.clone(),
+            last_signal: self.last_good_signal,
+            disconnect,
+            link,
+            gateway_alive,
+            dns_only: matches!(&r.health, Health::Limited(why) if why.contains("DNS")),
+            vpn: self.vpn.clone(),
+            woke_secs_ago: self.woke_at.map(|w| w.elapsed().as_secs()).filter(|&s| s <= 120),
+            power: self.power,
         }
     }
 
@@ -438,8 +561,15 @@ impl Watchdog {
             }
             self.vpn = vpn;
         }
+        if self.last_beat.is_none_or(|t| t.elapsed() >= Duration::from_secs(10)) {
+            self.power = plat::power();
+            forensics::beat(self.power, false);
+            self.last_beat = Some(Instant::now());
+        }
         if let Some(w) = &self.wifi {
             if w.connected && !r.needs_recovery() {
+                self.last_good_ssid = w.ssid.clone();
+                self.last_good_signal = w.signal;
                 if let Some(p) = &w.profile {
                     if self.last_profile.as_ref() != Some(p) {
                         self.last_profile = Some(p.clone());
@@ -475,6 +605,7 @@ impl Watchdog {
             if self.phase != Phase::Healthy {
                 self.on_recovered();
             }
+            self.learn_router();
             self.next_check = now + Duration::from_secs(self.cfg.check_interval_secs);
             self.publish();
             return;
@@ -486,7 +617,12 @@ impl Watchdog {
                 if n == 1 {
                     self.first_fail = Some(Local::now());
                 }
-                if n >= self.cfg.failures_before_recovery {
+                if n >= self.cfg.failures_before_recovery && self.woke_recently(Duration::from_secs(40)) {
+                    // Just woke up: Wi-Fi is usually still reconnecting.
+                    self.phase = Phase::Suspect(n);
+                    self.next_check = now + Duration::from_secs(5);
+                    self.publish();
+                } else if n >= self.cfg.failures_before_recovery {
                     self.begin_outage(&r);
                 } else {
                     self.phase = Phase::Suspect(n);
@@ -529,8 +665,12 @@ impl Watchdog {
         self.phase = Phase::Down;
         self.outage_start_instant = Some(Instant::now());
         let start = self.first_fail.unwrap_or_else(Local::now);
-        self.outages.push_front(Outage { start, end: None, attempts: 0 });
+        let facts = self.gather_facts(r);
+        let cause = forensics::diagnose(&facts);
+        self.outages.push_front(Outage { start, end: None, attempts: 0, cause: Some(cause.clone()) });
         self.outages.truncate(100);
+        self.event("info", format!("Cause: {}. {}.", cause.title, cause.evidence.join("; ")));
+
         if self.vpn_hold() {
             // Wi-Fi is still connected and a VPN is on: most likely the VPN is
             // reconnecting (or its kill switch is blocking traffic until it
@@ -562,9 +702,10 @@ impl Watchdog {
     fn announce_loss(&mut self) {
         if self.cfg.notifications && !self.loss_notified {
             self.loss_notified = true;
+            let why = self.current_cause().map(|c| format!("{}. ", c.title)).unwrap_or_default();
             sys::notify(
                 "Connection lost",
-                &format!("Lifeline is reviving Wi-Fi, retrying every {}s.", self.cfg.retry_interval_secs),
+                &format!("{why}Lifeline is reviving Wi-Fi, retrying every {}s.", self.cfg.retry_interval_secs),
             );
         }
     }
@@ -617,6 +758,7 @@ impl Watchdog {
     fn revive(&mut self) {
         let attempt_start = Instant::now();
         self.vpn_wait_until = None;
+        self.own_toggle_until = Some(Local::now() + chrono::Duration::seconds(self.cfg.settle_secs as i64 + 30));
         self.attempts += 1;
         let n = self.attempts;
         self.reviving = true;
@@ -696,7 +838,7 @@ impl Watchdog {
                 self.phase = Phase::Down;
                 self.outage_start_instant.get_or_insert_with(Instant::now);
                 if self.outages.front().is_none_or(|o| o.end.is_some()) {
-                    self.outages.push_front(Outage { start: Local::now(), end: None, attempts: 0 });
+                    self.outages.push_front(Outage { start: Local::now(), end: None, attempts: 0, cause: None });
                 }
             }
             let retry = Duration::from_secs(self.cfg.retry_interval_secs);
