@@ -221,7 +221,7 @@
 
 <header class="hero">
   <div class="wrap">
-    <span class="eyebrow rv"><b>v1.4</b> Full visibility into every drop, even when you weren't watching</span>
+    <span class="eyebrow rv"><b>v1.5</b> Knows when Wi-Fi is fine but Tailscale isn't</span>
     <h1 class="rv">Your PC never stays <span class="serif">offline.</span></h1>
     <p class="lede rv">Lifeline sits in your tray, notices a dead connection in seconds, and revives your Wi-Fi before Tailscale ever marks you down.</p>
     <div class="ctas rv">
@@ -261,12 +261,12 @@
     <div class="shot rv">
       <div class="note a">
         <div class="k">Probes · every 15 s</div>
-        TCP 443 · DNS · HTTP<br>Tailscale control plane
+        TCP 443 · DNS · HTTP<br>Tailscale servers + client
         <svg class="spark" width="190" height="34" viewBox="0 0 190 34" fill="none"><path d="M0 22 L18 20 L34 24 L50 14 L66 18 L82 12 L98 16 L114 10 L130 15 L146 9 L162 13 L190 8" stroke="#1ed760" stroke-width="1.8" stroke-linecap="round"/></svg>
       </div>
       <div class="note b">
         <div class="k"><svg width="12" height="12" viewBox="0 0 24 24"><g fill="#fff"><circle cx="4.5" cy="4.5" r="2.6" opacity=".25"/><circle cx="12" cy="4.5" r="2.6" opacity=".25"/><circle cx="19.5" cy="4.5" r="2.6" opacity=".25"/><circle cx="4.5" cy="12" r="2.6"/><circle cx="12" cy="12" r="2.6"/><circle cx="19.5" cy="12" r="2.6"/><circle cx="4.5" cy="19.5" r="2.6" opacity=".25"/><circle cx="12" cy="19.5" r="2.6"/><circle cx="19.5" cy="19.5" r="2.6" opacity=".25"/></g></svg>Tailscale</div>
-        <div class="big">Reachable</div>
+        <div class="big">Connected</div>
       </div>
       <div class="note c">
         <div class="k">Downtime saved this week</div>
@@ -316,7 +316,7 @@
   <div class="wrap">
     <div class="stats rv">
       <div class="stat"><div class="v">30<small>s</small></div><p>between revive attempts until you're back</p></div>
-      <div class="stat"><div class="v">4</div><p>independent probes — not just ping</p></div>
+      <div class="stat"><div class="v">5</div><p>independent probes — not just ping</p></div>
       <div class="stat"><div class="v">0</div><p>clicks once it's running in your tray</p></div>
       <div class="stat"><div class="v">2<small>MB</small></div><p>of Rust. Portable, no installer</p></div>
     </div>
@@ -364,7 +364,7 @@
     <div class="rv">
       <details open><summary>Why not just ping?<span class="pm"></span></summary><div class="a">A router can answer ping while the internet behind it is dead, and captive portals answer everything. Lifeline opens real TCP connections, resolves DNS and checks for captive-portal redirects, so "online" means online.</div></details>
       <details><summary>Does it work with ProtonVPN or another VPN?<span class="pm"></span></summary><div class="a">Yes. When a VPN tunnel is up, Lifeline waits a grace period (60&nbsp;s by default, <code>vpn_grace_secs</code>) so the VPN can reconnect on its own before Wi-Fi is cycled — no more "can't connect" complaints from your VPN client.</div></details>
-      <details><summary>Will it fight Tailscale?<span class="pm"></span></summary><div class="a">No — it's on Tailscale's side. Tailscale's adapter is never mistaken for a VPN, and its control plane is one of the probes, so you know whether your machine is reachable from your tailnet.</div></details>
+      <details><summary>Will it fight Tailscale?<span class="pm"></span></summary><div class="a">No — it's on Tailscale's side. Tailscale's adapter is never mistaken for a VPN. Lifeline checks Tailscale's servers and asks the client on your machine whether it's really connected. If its service stopped, Lifeline starts it; if the login expired, it tells you. Disconnect it yourself and Lifeline leaves it alone.</div></details>
       <details><summary>Does it need admin?<span class="pm"></span></summary><div class="a">No. Toggling the Wi-Fi radio works as a normal user. With admin rights it can also restart the adapter as a last resort.</div></details>
       <details><summary>Is it free?<span class="pm"></span></summary><div class="a">Free and open source. Read every line on GitHub.</div></details>
     </div>
