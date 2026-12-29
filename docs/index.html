@@ -221,7 +221,7 @@
 
 <header class="hero">
   <div class="wrap">
-    <span class="eyebrow rv"><b>v1.5</b> Knows when Wi-Fi is fine but Tailscale isn't</span>
+    <span class="eyebrow rv"><b>v1.6</b> Can keep itself up to date, on every machine you own</span>
     <h1 class="rv">Your PC never stays <span class="serif">offline.</span></h1>
     <p class="lede rv">Lifeline sits in your tray, notices a dead connection in seconds, and revives your Wi-Fi before Tailscale ever marks you down.</p>
     <div class="ctas rv">
@@ -366,6 +366,7 @@
       <details><summary>Does it work with ProtonVPN or another VPN?<span class="pm"></span></summary><div class="a">Yes. When a VPN tunnel is up, Lifeline waits a grace period (60&nbsp;s by default, <code>vpn_grace_secs</code>) so the VPN can reconnect on its own before Wi-Fi is cycled — no more "can't connect" complaints from your VPN client.</div></details>
       <details><summary>Will it fight Tailscale?<span class="pm"></span></summary><div class="a">No — it's on Tailscale's side. Tailscale's adapter is never mistaken for a VPN. Lifeline checks Tailscale's servers and asks the client on your machine whether it's really connected. If its service stopped, Lifeline starts it; if the login expired, it tells you. Disconnect it yourself and Lifeline leaves it alone.</div></details>
       <details><summary>Does it need admin?<span class="pm"></span></summary><div class="a">No. Toggling the Wi-Fi radio works as a normal user. With admin rights it can also restart the adapter as a last resort.</div></details>
+      <details><summary>Does it update itself?<span class="pm"></span></summary><div class="a">If you switch on <code>Update automatically</code>. It then checks GitHub every 6 hours, verifies each new version and tries it out before switching over. It's off by default.</div></details>
       <details><summary>Is it free?<span class="pm"></span></summary><div class="a">Free and open source. Read every line on GitHub.</div></details>
     </div>
   </div>
