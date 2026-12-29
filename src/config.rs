@@ -20,8 +20,12 @@ pub struct Config {
     /// IP:port targets reached over TCP. No DNS needed, and unlike ping
     /// (ICMP) they are rarely blocked. Any one answering means "online".
     pub tcp_targets: Vec<String>,
-    /// Also check that Tailscale's coordination server is reachable.
+    /// Also check Tailscale: its servers, and the client on this machine.
     pub check_tailscale: bool,
+    /// When the internet works but Tailscale on this machine doesn't, start
+    /// its service if it stopped, or restart it if it's stuck (restarting
+    /// needs administrator or root). Never undoes "Disconnect" or a sign-out.
+    pub fix_tailscale: bool,
     /// Every Nth revive attempt also restarts the Wi-Fi adapter itself.
     /// This needs Lifeline to run as administrator, and is skipped otherwise.
     /// 0 turns it off.
@@ -50,6 +54,7 @@ impl Default for Config {
             settle_secs: 20,
             tcp_targets: vec!["1.1.1.1:443".into(), "8.8.8.8:443".into(), "9.9.9.9:443".into()],
             check_tailscale: true,
+            fix_tailscale: true,
             adapter_reset_every: 3,
             vpn_grace_secs: 60,
             notifications: true,
@@ -68,7 +73,8 @@ const HEADER: &str = "\
 # probe_timeout_ms          how long each probe may take
 # settle_secs               how long to wait for Wi-Fi to come back after a revive
 # tcp_targets               IP:port targets; any one answering means online
-# check_tailscale           also check that Tailscale's control server is reachable
+# check_tailscale           also check Tailscale: its servers, and the client on this machine
+# fix_tailscale             start Tailscale's service if it stopped, restart it if it's stuck (restart needs admin)
 # adapter_reset_every       every Nth attempt also restarts the adapter (needs admin; 0 = never)
 # vpn_grace_secs            with a VPN on, wait this long for it to reconnect before touching Wi-Fi (0 = off)
 # notifications             show Windows notifications

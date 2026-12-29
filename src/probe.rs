@@ -9,6 +9,8 @@
 //!  * Optionally, Tailscale's coordination server, the thing that decides
 //!    whether your machine shows as online.
 //! All probes run in parallel, so a check takes at most `probe_timeout_ms`.
+//! When the internet works, the Tailscale client on this machine is asked too
+//! (see `crate::tailscale`).
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -17,6 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::config::Config;
+use crate::tailscale;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Health {
@@ -30,7 +33,11 @@ pub enum Health {
 pub struct Report {
     pub health: Health,
     pub latency_ms: Option<u32>,
-    pub tailscale_ok: Option<bool>,
+    /// Whether Tailscale's servers can be reached from this network.
+    pub tailscale_servers: Option<bool>,
+    /// How the Tailscale client on this machine is doing. None when it wasn't
+    /// asked: the internet is down, or the check is switched off.
+    pub tailscale: Option<tailscale::Status>,
     pub captive_portal: bool,
 }
 
@@ -50,7 +57,7 @@ enum Msg {
     Tcp(Option<u32>),
     Dns(bool),
     Http(Option<bool>), // Some(true)=genuine, Some(false)=intercepted, None=failed
-    Tailscale(bool),
+    TailscaleServers(bool),
 }
 
 fn tcp_latency(addr: &SocketAddr, timeout: Duration) -> Option<u32> {
@@ -112,7 +119,7 @@ pub fn check(cfg: &Config) -> Report {
         expected += 1;
         thread::spawn(move || {
             let ok = resolve("controlplane.tailscale.com:443").is_some_and(|a| tcp_latency(&a, timeout).is_some());
-            let _ = tx.send(Msg::Tailscale(ok));
+            let _ = tx.send(Msg::TailscaleServers(ok));
         });
     }
     drop(tx);
@@ -120,7 +127,7 @@ pub fn check(cfg: &Config) -> Report {
     // Collect until everything answered or the deadline passes. Threads that
     // are still stuck (e.g. a hung DNS lookup) finish on their own later.
     let deadline = Instant::now() + timeout + Duration::from_millis(1500);
-    let (mut best_ms, mut dns_ok, mut http, mut tailscale) = (None::<u32>, false, None, None);
+    let (mut best_ms, mut dns_ok, mut http, mut servers) = (None::<u32>, false, None, None);
     for _ in 0..expected {
         let left = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(left) {
@@ -131,12 +138,12 @@ pub fn check(cfg: &Config) -> Report {
             }
             Ok(Msg::Dns(ok)) => dns_ok = ok,
             Ok(Msg::Http(h)) => http = h,
-            Ok(Msg::Tailscale(ok)) => tailscale = Some(ok),
+            Ok(Msg::TailscaleServers(ok)) => servers = Some(ok),
             Err(_) => break,
         }
     }
-    if cfg.check_tailscale && tailscale.is_none() {
-        tailscale = Some(false);
+    if cfg.check_tailscale && servers.is_none() {
+        servers = Some(false);
     }
 
     let captive = http == Some(false);
@@ -150,5 +157,7 @@ pub fn check(cfg: &Config) -> Report {
         Health::Online
     };
 
-    Report { health, latency_ms: best_ms, tailscale_ok: tailscale, captive_portal: captive }
+    let client = (cfg.check_tailscale && health == Health::Online).then(tailscale::check);
+
+    Report { health, latency_ms: best_ms, tailscale_servers: servers, tailscale: client, captive_portal: captive }
 }

@@ -48,6 +48,13 @@ const ROUNDED: CSSProperties = {
     'ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif',
 };
 
+const TAILSCALE_COLOR = {
+  ok: SYS.green,
+  warn: SYS.orange,
+  bad: SYS.red,
+  off: "var(--g-label-2)",
+};
+
 export function GlassOverview({ s }: { s: State }) {
   const m = MOOD[s.mood];
   const ok = s.samples.filter((x) => x.ms !== null).map((x) => x.ms as number);
@@ -153,15 +160,16 @@ export function GlassOverview({ s }: { s: State }) {
               }
               label="Tailscale"
             >
-              {s.tailscaleOk == null ? (
+              {s.tailscale == null ? (
                 "—"
               ) : (
                 <span
-                  className="flex items-center gap-1.5"
-                  style={{ color: s.tailscaleOk ? SYS.green : SYS.red }}
+                  className="flex min-w-0 items-center gap-1.5"
+                  style={{ color: TAILSCALE_COLOR[s.tailscale.level] }}
+                  title={s.tailscale.detail}
                 >
-                  <span className="size-1.5 rounded-full bg-current" />
-                  {s.tailscaleOk ? "Reachable" : "Unreachable"}
+                  <span className="size-1.5 shrink-0 rounded-full bg-current" />
+                  <span className="truncate">{s.tailscale.label}</span>
                 </span>
               )}
             </InfoRow>

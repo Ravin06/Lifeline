@@ -146,14 +146,7 @@ fn status() {
             wifi["alias"].as_str().unwrap_or("?")
         );
     }
-    println!(
-        "  Tailscale   {}",
-        match v["tailscaleOk"].as_bool() {
-            Some(true) => "reachable",
-            Some(false) => "unreachable",
-            None => "not checked",
-        }
-    );
+    println!("  Tailscale   {}", v["tailscale"]["label"].as_str().unwrap_or("not checked").to_lowercase());
     if let Some(vpn) = v["vpn"].as_str() {
         println!("  VPN         {vpn}");
     }
@@ -185,7 +178,8 @@ fn diagnose() {
     let r = probe::check(&cfg);
     println!("probe:         {:?} in {} ms", r.health, t.elapsed().as_millis());
     println!("latency:       {:?} ms", r.latency_ms);
-    println!("tailscale:     {:?}", r.tailscale_ok);
+    println!("tailscale:     {:?}", crate::tailscale::check());
+    println!("  servers:     {:?}", r.tailscale_servers);
     println!("vpn:           {}", crate::vpn::active().unwrap_or_else(|| "none".into()));
     println!("needs revive:  {}", r.needs_recovery());
     println!("wifi:          {:#?}", wifi::primary());

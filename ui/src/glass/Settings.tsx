@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { Bell, Check, Clock, FileText, Hourglass, Power, RefreshCw, RotateCcw, Shield, ShieldCheck, Timer, Zap } from "lucide-react"
+import { Bell, Check, Clock, FileText, Hourglass, Power, RefreshCw, RotateCcw, Shield, ShieldCheck, Timer, Wrench, Zap } from "lucide-react"
 
 import { send, type Settings, type State } from "@/lib/bridge"
 import { Capsule, IconTile, ListRow, Panel, SYS, Stepper, Switch } from "./kit"
@@ -54,7 +54,7 @@ export function GlassSettings({ s }: { s: State }) {
             <ListRow
               icon={<IconTile color={SYS.teal}><ShieldCheck /></IconTile>}
               title="Check Tailscale"
-              subtitle="Also check that Tailscale's control server is reachable"
+              subtitle="Also check that this machine is connected to it"
               trailing={<Switch label="Check Tailscale" value={v.check_tailscale} onChange={(x) => set("check_tailscale", x)} />}
               last
             />
@@ -85,6 +85,20 @@ export function GlassSettings({ s }: { s: State }) {
               title="Restart adapter every"
               subtitle={s.admin ? "Every Nth attempt restarts the adapter" : `Needs ${linux ? "root" : "administrator"} rights`}
               trailing={<Stepper value={v.adapter_reset_every} min={0} max={20} unit={v.adapter_reset_every === 1 ? " try" : " tries"} onChange={(x) => set("adapter_reset_every", x)} />}
+            />
+            <ListRow
+              icon={<IconTile color={SYS.teal}><Wrench /></IconTile>}
+              title="Fix Tailscale"
+              subtitle={
+                !v.check_tailscale
+                  ? "Needs Check Tailscale"
+                  : s.admin
+                    ? "Start its service if it stopped, restart it if stuck"
+                    : linux
+                      ? "Needs root rights"
+                      : "Start its service if it stopped"
+              }
+              trailing={<Switch label="Fix Tailscale" value={v.fix_tailscale} onChange={(x) => set("fix_tailscale", x)} />}
               last
             />
           </Group>

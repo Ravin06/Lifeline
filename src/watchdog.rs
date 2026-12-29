@@ -12,6 +12,7 @@ use chrono::{DateTime, Local};
 use crate::config::{self, Config};
 use crate::forensics::{self, plat, Cause, Facts, Gap, Power};
 use crate::probe::{self, Health, Report};
+use crate::tailscale::{self, Fix, State as Ts};
 use crate::{sys, vpn, wifi};
 use serde_json::json;
 
@@ -43,6 +44,7 @@ pub struct Snapshot {
     pub mood: Mood,
     pub headline: String,
     pub wifi: String,
+    pub tailscale: String,
     pub last_check: String,
     pub stats: String,
     /// Full state for the app window, as JSON.
@@ -71,6 +73,43 @@ pub struct Outage {
     pub attempts: u32,
     /// Why it went down, worked out when it started.
     pub cause: Option<Cause>,
+}
+
+/// What's known about a problem with Tailscale on this machine while the
+/// internet itself works.
+#[derive(Default)]
+struct TsWatch {
+    /// Since when it has been bad without a break (no sleep or outage between).
+    bad_since: Option<Instant>,
+    /// The problem, once it lasted long enough to count.
+    confirmed: Option<Ts>,
+    /// When the confirmed problem started; None when all is well.
+    down_at: Option<DateTime<Local>>,
+    /// The problem was serious enough for a notification.
+    notified: bool,
+    fixes: u32,
+    next_fix: Option<Instant>,
+    /// Why Lifeline isn't fixing it, once said.
+    held_back: Option<&'static str>,
+    /// The login expiry that was already warned about.
+    expiry_warned: Option<i64>,
+}
+
+/// Warn this long before Tailscale's login expires.
+const EXPIRY_WARNING_DAYS: i64 = 7;
+
+/// Whole days until Tailscale's login expires, if that's soon.
+fn expires_in_days(expiry: Option<i64>, now: i64) -> Option<i64> {
+    let left = expiry? - now;
+    (left > 0 && left <= EXPIRY_WARNING_DAYS * 86_400_000).then_some(left / 86_400_000)
+}
+
+fn in_days(d: i64) -> String {
+    match d {
+        0 => "within a day".into(),
+        1 => "in 1 day".into(),
+        _ => format!("in {d} days"),
+    }
 }
 
 pub struct Watchdog {
@@ -103,6 +142,7 @@ pub struct Watchdog {
     last_good_ssid: Option<String>,
     last_good_signal: Option<u8>,
     power: Power,
+    ts: TsWatch,
     /// Whether the router answers ping/web while things are healthy. Some
     /// (campus, mesh, ISP-managed) routers never do, and then "the router
     /// didn't answer" during an outage proves nothing.
@@ -162,6 +202,7 @@ impl Watchdog {
             last_good_ssid: None,
             last_good_signal: None,
             power: Power::default(),
+            ts: TsWatch::default(),
             router_baseline: None,
             last_beat: None,
             gap: None,
@@ -231,6 +272,7 @@ impl Watchdog {
         match (&self.phase, self.last.as_ref().map(|r| &r.health)) {
             (_, None) => Mood::Starting,
             (Phase::Down, _) => Mood::Offline,
+            (_, Some(Health::Online)) if self.ts_problem().is_some() => Mood::Limited,
             (_, Some(Health::Online)) => Mood::Online,
             (_, Some(Health::Limited(_))) => Mood::Limited,
             (_, Some(Health::Offline)) => Mood::Offline,
@@ -259,14 +301,15 @@ impl Watchdog {
             ),
             Mood::Limited => match self.last.as_ref().map(|r| &r.health) {
                 Some(Health::Limited(why)) => format!("Limited: {why}"),
+                Some(Health::Online) if self.ts_problem().is_some() => {
+                    format!("Online, but {}", self.ts_problem().map_or("", Ts::title))
+                }
                 _ => "Limited".to_string(),
             },
             Mood::Online => {
                 let ms = self.last.as_ref().and_then(|r| r.latency_ms).map(|m| format!(" · {m} ms")).unwrap_or_default();
-                let ts = match self.last.as_ref().and_then(|r| r.tailscale_ok) {
-                    Some(false) => " · Tailscale unreachable",
-                    _ => "",
-                };
+                let ts = self.ts.confirmed.filter(|s| *s != Ts::NotInstalled);
+                let ts = ts.map(|s| format!(" · {}", s.title())).unwrap_or_default();
                 if matches!(self.phase, Phase::Suspect(_)) {
                     "Hiccup detected, double-checking…".to_string()
                 } else {
@@ -279,6 +322,7 @@ impl Watchdog {
             Some(w) => format!("Wi-Fi: not connected ({})", if w.alias.is_empty() { &w.description } else { &w.alias }),
             None => "Wi-Fi: no adapter found".to_string(),
         };
+        let tailscale = format!("Tailscale: {}", self.ts_view().map_or("not checked".into(), |v| v.label.to_lowercase()));
         let last_check = match self.last_check {
             Some(t) => format!("Last check: {}", t.format("%H:%M:%S")),
             None => "Last check: —".to_string(),
@@ -290,7 +334,7 @@ impl Watchdog {
             if self.recoveries == 1 { "y" } else { "ies" }
         );
         let json = self.state_json(mood, &headline);
-        Snapshot { mood, headline, wifi, last_check, stats, json }
+        Snapshot { mood, headline, wifi, tailscale, last_check, stats, json }
     }
 
     /// Everything the app window shows. Field names match `State` in
@@ -311,7 +355,10 @@ impl Watchdog {
                 "Wi-Fi is connected but the VPN isn't passing traffic yet. Lifeline leaves Wi-Fi alone while it reconnects."
                     .to_string()
             }
-            (_, Some(Health::Online)) => "Every check passing".to_string(),
+            (_, Some(Health::Online)) => match self.ts_view().filter(|v| v.level != "ok" && self.ts.confirmed != Some(Ts::NotInstalled)) {
+                Some(v) => v.detail,
+                None => "Every check passing".to_string(),
+            },
             (_, Some(Health::Limited(why))) => why.clone(),
             (Mood::Offline | Mood::Limited, _) if self.current_cause().is_some() => {
                 self.current_cause().map(|c| c.title.clone()).unwrap_or_default()
@@ -340,7 +387,7 @@ impl Watchdog {
             "headline": headline,
             "detail": detail,
             "latencyMs": self.last.as_ref().filter(|r| !r.needs_recovery()).and_then(|r| r.latency_ms),
-            "tailscaleOk": self.last.as_ref().and_then(|r| r.tailscale_ok),
+            "tailscale": self.ts_view().map(|v| json!({ "level": v.level, "label": v.label, "detail": v.detail })),
             "wifi": wifi,
             "uptimePct": (self.uptime_pct() * 100.0).round() / 100.0,
             "recoveries": self.recoveries,
@@ -413,6 +460,7 @@ impl Watchdog {
         let from = Local::now() - chrono::Duration::from_std(slept).unwrap_or_default();
         self.event("info", format!("PC was asleep for {} (since {}).", fmt_dur(slept), from.format("%H:%M")));
         self.woke_at = Some(Instant::now());
+        self.ts.bad_since = None;
         // Give Wi-Fi a moment to come back by itself before judging.
         self.next_check = Instant::now() + Duration::from_secs(5);
         if self.phase == Phase::Down && !self.reviving {
@@ -508,6 +556,7 @@ impl Watchdog {
             }
             Cmd::SetPaused(true) => {
                 self.phase = Phase::Paused;
+                self.ts.bad_since = None;
                 self.reset_outage(false);
                 self.event("info", "Monitoring paused.".into());
                 self.next_check = Instant::now() + Duration::from_secs(86400 * 365);
@@ -607,9 +656,12 @@ impl Watchdog {
             }
             self.learn_router();
             self.next_check = now + Duration::from_secs(self.cfg.check_interval_secs);
+            self.watch_tailscale(&r);
             self.publish();
             return;
         }
+        // Without internet Tailscale can't work either: that isn't its fault.
+        self.ts.bad_since = None;
 
         match self.phase {
             Phase::Healthy | Phase::Suspect(_) => {
@@ -659,6 +711,174 @@ impl Watchdog {
             }
             Phase::Paused => {}
         }
+    }
+
+    // ---- Tailscale on this machine --------------------------------------------
+
+    /// A confirmed Tailscale problem that deserves attention (not something
+    /// the user chose, like turning it off).
+    fn ts_problem(&self) -> Option<Ts> {
+        self.ts.confirmed.filter(|s| !s.is_choice())
+    }
+
+    /// Tailscale as the dashboard, the tray menu and `lifeline status` show it.
+    fn ts_view(&self) -> Option<TsView> {
+        let r = self.last.as_ref().filter(|_| self.cfg.check_tailscale)?;
+        let view = |level, label: &str, detail: String| Some(TsView { level, label: label.into(), detail });
+        let Some(st) = &r.tailscale else {
+            return view("bad", "No internet", "Tailscale can't connect until the internet is back.".into());
+        };
+        if st.state == Ts::Connected {
+            return match expires_in_days(st.key_expiry, Local::now().timestamp_millis()) {
+                Some(d) => view(
+                    "warn",
+                    &format!("Expires {}", in_days(d)),
+                    format!("Tailscale's login expires {}. {EXPIRY_ADVICE}", in_days(d)),
+                ),
+                None => view("ok", st.state.label(), st.state.advice().into()),
+            };
+        }
+        if st.state.is_choice() {
+            return view("off", st.state.label(), st.state.advice().into());
+        }
+        if self.ts.confirmed.is_none() {
+            let label = if st.state == Ts::Offline { "Connecting…" } else { st.state.label() };
+            return view("warn", label, "Tailscale isn't connected yet. Giving it a moment.".into());
+        }
+        view("bad", st.state.label(), self.ts_explain(st.state, r))
+    }
+
+    /// Why Tailscale is down, as far as Lifeline can tell.
+    fn ts_explain(&self, s: Ts, r: &Report) -> String {
+        if s == Ts::Offline && r.tailscale_servers == Some(false) {
+            return "The internet works, but this network doesn't let Tailscale reach its servers.".into();
+        }
+        s.advice().into()
+    }
+
+    /// Runs after every check that found the internet working.
+    fn watch_tailscale(&mut self, r: &Report) {
+        let Some(st) = &r.tailscale else {
+            // Switched off, or a sign-in page is in the way.
+            self.ts.bad_since = None;
+            if !self.cfg.check_tailscale {
+                self.ts = TsWatch::default();
+            }
+            return;
+        };
+        if st.state == Ts::Connected {
+            self.on_tailscale_ok(st.key_expiry);
+            return;
+        }
+        let bad_for = self.ts.bad_since.get_or_insert_with(Instant::now).elapsed();
+        if bad_for >= st.state.grace() && self.ts.confirmed != Some(st.state) {
+            self.confirm_tailscale(st, r);
+        }
+        if self.ts.confirmed == Some(st.state) {
+            self.fix_tailscale(st.state, r, bad_for);
+        } else {
+            // Look again soon, to know for sure.
+            let soon = Instant::now() + st.state.grace().saturating_sub(bad_for).clamp(Duration::from_secs(5), Duration::from_secs(15));
+            self.next_check = self.next_check.min(soon);
+        }
+    }
+
+    fn on_tailscale_ok(&mut self, key_expiry: Option<i64>) {
+        let was = std::mem::take(&mut self.ts);
+        self.ts.expiry_warned = was.expiry_warned;
+        if was.next_fix.is_some_and(|t| Instant::now() < t) {
+            // If it keeps falling over, don't start counting from scratch.
+            (self.ts.fixes, self.ts.next_fix) = (was.fixes, was.next_fix);
+        }
+        if let Some(at) = was.down_at {
+            let d = fmt_dur((Local::now() - at).to_std().unwrap_or_default());
+            self.event("ok", format!("Tailscale is connected again after {d}."));
+            if self.cfg.notifications && was.notified {
+                sys::notify("Tailscale is back", &format!("Connected again after {d}. Other devices can reach this one."));
+            }
+        }
+        if let Some(d) = expires_in_days(key_expiry, Local::now().timestamp_millis()) {
+            if self.ts.expiry_warned != key_expiry {
+                self.ts.expiry_warned = key_expiry;
+                let title = format!("Tailscale's login expires {}", in_days(d));
+                self.event("warn", format!("{title}. {EXPIRY_ADVICE}"));
+                if self.cfg.notifications {
+                    sys::notify(&title, EXPIRY_ADVICE);
+                }
+            }
+        }
+    }
+
+    fn confirm_tailscale(&mut self, st: &tailscale::Status, r: &Report) {
+        let s = st.state;
+        self.ts.confirmed = Some(s);
+        if s == Ts::NotInstalled {
+            return; // nothing to watch, and nothing to log on every start
+        }
+        let bad_for = self.ts.bad_since.map(|t| t.elapsed()).unwrap_or_default();
+        self.ts.down_at.get_or_insert_with(|| Local::now() - bad_for);
+        let why = self.ts_explain(s, r);
+        if s.is_choice() {
+            self.event("info", format!("{}. {why}", s.title()));
+            return;
+        }
+        self.event("bad", format!("Online, but {}. {why}", s.title()));
+        if s == Ts::Offline && !st.health.is_empty() {
+            self.event("info", format!("Tailscale says: {}", st.health.join(" ")));
+        }
+        if self.cfg.notifications {
+            self.ts.notified = true;
+            sys::notify(s.title(), &why);
+        }
+    }
+
+    /// Starts Tailscale's service if it stopped, or restarts it if it's stuck,
+    /// where that helps and can't make things worse.
+    fn fix_tailscale(&mut self, s: Ts, r: &Report, bad_for: Duration) {
+        let Some((fix, after)) = s.fix() else { return };
+        if !self.cfg.fix_tailscale || bad_for < after || self.ts.next_fix.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+        let no = if !tailscale::can_apply(fix, self.is_admin) {
+            Some(match (fix, cfg!(windows)) {
+                (Fix::Restart, true) => "Restarting Tailscale's service needs administrator rights, which Lifeline doesn't have. Restart it in Services, or run Lifeline as administrator.",
+                _ => "Fixing Tailscale's service needs root, which Lifeline doesn't have.",
+            })
+        } else if s != Ts::Offline {
+            None
+        } else if r.tailscale_servers != Some(true) || !tailscale::servers_answer(Duration::from_millis(self.cfg.probe_timeout_ms)) {
+            Some("Not restarting Tailscale: its servers don't answer, so a restart wouldn't help.")
+        } else if tailscale::in_use() {
+            Some("Not restarting Tailscale: another device is still connected through it.")
+        } else {
+            None
+        };
+        if let Some(why) = no {
+            if self.ts.held_back != Some(why) {
+                self.ts.held_back = Some(why);
+                self.event("warn", why.into());
+            }
+            self.ts.next_fix = Some(Instant::now() + Duration::from_secs(60));
+            return;
+        }
+
+        self.ts.fixes += 1;
+        let wait = tailscale::backoff(self.ts.fixes);
+        let (doing, done) = match fix {
+            Fix::Start => ("start", "Started"),
+            Fix::Restart => ("restart", "Restarted"),
+        };
+        match tailscale::apply(fix) {
+            Ok(()) => {
+                self.event("info", format!("{done} Tailscale's service. Waiting for it to connect."));
+                // Judge it afresh: it needs time to connect.
+                self.ts.confirmed = None;
+                self.ts.bad_since = None;
+            }
+            Err(e) => self.event("warn", format!("Couldn't {doing} Tailscale's service: {e}. Next try in {}.", fmt_dur(wait))),
+        }
+        self.ts.next_fix = Some(Instant::now() + wait);
+        self.next_check = Instant::now() + Duration::from_secs(5);
     }
 
     fn begin_outage(&mut self, r: &Report) {
@@ -882,10 +1102,135 @@ fn hostname() -> String {
     h.trim().to_string()
 }
 
+struct TsView {
+    level: &'static str, // "ok" | "warn" | "bad" | "off"
+    label: String,
+    detail: String,
+}
+
+const EXPIRY_ADVICE: &str = "After that, other devices can't reach this machine until someone signs in on it again. Sign in again before then, or turn off key expiry for it in Tailscale's admin console.";
+
 fn describe(r: &Report) -> String {
     match &r.health {
         Health::Offline => "internet unreachable".into(),
         Health::Limited(why) => why.clone(),
         Health::Online => "ok".into(),
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::tailscale::Status;
+
+    /// A watchdog that never notifies, never fixes and logs to a temp folder.
+    fn dog() -> Watchdog {
+        std::env::set_var("LIFELINE_DIR", std::env::temp_dir().join(format!("lifeline-test-{}", std::process::id())));
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut w = Watchdog::new(rx, Box::new(|_| {}));
+        w.cfg = Config { notifications: false, ..Default::default() };
+        w.is_admin = false;
+        w
+    }
+    /// One check that found the internet working and Tailscale like this.
+    fn see(w: &mut Watchdog, st: impl Into<Status>) {
+        let r = Report {
+            health: Health::Online,
+            latency_ms: Some(9),
+            tailscale_servers: Some(true),
+            tailscale: Some(st.into()),
+            captive_portal: false,
+        };
+        w.last = Some(r.clone());
+        w.watch_tailscale(&r);
+    }
+    /// Pretends the current problem started earlier.
+    fn ago(w: &mut Watchdog, secs: u64) {
+        w.ts.bad_since = Some(Instant::now() - Duration::from_secs(secs));
+    }
+    fn logged(w: &Watchdog, text: &str) -> usize {
+        w.events.iter().filter(|e| e.text.contains(text)).count()
+    }
+
+    #[test]
+    fn online_but_off_the_tailnet_is_reported_once() {
+        let mut w = dog();
+        see(&mut w, Ts::Connected);
+        assert_eq!((w.mood(), w.ts_view().unwrap().label.as_str()), (Mood::Online, "Connected"));
+
+        // Right after a reconnect this is normal: no alarm, but look again soon.
+        w.next_check = Instant::now() + Duration::from_secs(3600);
+        see(&mut w, Ts::Offline);
+        assert_eq!((w.mood(), w.ts_view().unwrap().label.as_str()), (Mood::Online, "Connecting…"));
+        assert!(w.next_check < Instant::now() + Duration::from_secs(20));
+
+        ago(&mut w, 91);
+        see(&mut w, Ts::Offline);
+        see(&mut w, Ts::Offline);
+        assert_eq!(w.mood(), Mood::Limited);
+        assert_eq!(w.snapshot().headline, "Online, but Tailscale can't connect");
+        assert_eq!(logged(&w, "Online, but"), 1);
+
+        see(&mut w, Ts::Connected);
+        assert_eq!((w.mood(), logged(&w, "connected again after 1m 3")), (Mood::Online, 1));
+    }
+
+    #[test]
+    fn turning_it_off_is_not_an_alarm() {
+        let mut w = dog();
+        see(&mut w, Ts::TurnedOff);
+        ago(&mut w, 11);
+        see(&mut w, Ts::TurnedOff);
+        assert_eq!((w.mood(), w.ts_view().unwrap().level), (Mood::Online, "off"));
+        assert_eq!(w.snapshot().headline, "Online · 9 ms · Tailscale is turned off");
+        // No Tailscale at all: nothing to say.
+        let mut w = dog();
+        see(&mut w, Ts::NotInstalled);
+        ago(&mut w, 11);
+        see(&mut w, Ts::NotInstalled);
+        assert_eq!(w.snapshot().headline, "Online · 9 ms");
+        assert_eq!(logged(&w, "Tailscale"), 0);
+    }
+
+    #[test]
+    fn sleep_and_outages_restart_the_clock() {
+        let mut w = dog();
+        see(&mut w, Ts::Offline);
+        ago(&mut w, 600);
+        w.on_wake(Duration::from_secs(600));
+        see(&mut w, Ts::Offline);
+        assert_eq!(w.ts.confirmed, None);
+    }
+
+    #[test]
+    fn says_once_why_it_cannot_fix_it() {
+        let mut w = dog();
+        see(&mut w, Ts::ServiceStopped);
+        for _ in 0..3 {
+            ago(&mut w, 100);
+            w.ts.next_fix = None;
+            see(&mut w, Ts::ServiceStopped);
+        }
+        assert_eq!(logged(&w, "needs root"), 1);
+        let mut w = dog();
+        w.cfg.fix_tailscale = false;
+        ago(&mut w, 100);
+        see(&mut w, Ts::ServiceStopped);
+        assert_eq!((logged(&w, "Online, but"), logged(&w, "needs root")), (1, 0));
+    }
+
+    #[test]
+    fn warns_once_before_the_login_expires() {
+        let day = 86_400_000;
+        let mut w = dog();
+        let mut st: Status = Ts::Connected.into();
+        st.key_expiry = Some(Local::now().timestamp_millis() + 3 * day + 60_000);
+        see(&mut w, st.clone());
+        see(&mut w, st);
+        assert_eq!(logged(&w, "expires in 3 days"), 1);
+        assert_eq!(w.ts_view().unwrap().label, "Expires in 3 days");
+        assert_eq!(expires_in_days(Some(8 * day), 0), None);
+        assert_eq!(expires_in_days(Some(-1), 0), None);
+        assert_eq!(expires_in_days(None, 0), None);
     }
 }

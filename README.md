@@ -50,6 +50,12 @@ Parallel probes: TCP connects to `1.1.1.1` / `8.8.8.8` / `9.9.9.9` on port 443
 (networks often block ping, but almost never these), DNS, Microsoft's own connectivity check (which also
 spots Wi-Fi login pages), and **Tailscale's control server**.
 
+### 🔗 Watches Tailscale itself
+Wi-Fi can be fine while Tailscale on the machine isn't. Lifeline asks the Tailscale client
+whether it's really connected, and tells you what's wrong: service stopped, frozen, stuck, login expired,
+turned off, or its app closed. It starts a stopped service, and as admin or root restarts a stuck one.
+It also warns you a week before the login expires.
+
 ### 🛡️ No false alarms
 One lost packet never resets your Wi-Fi. Lifeline re-checks a few seconds
 later before it acts. With a **VPN** on (ProtonVPN, WireGuard, Mullvad…) it lets the VPN
@@ -91,7 +97,7 @@ the daemon on Linux.
 | | State | What it means |
 |---|---|---|
 | 🟢 | **Online** | Every check is passing. |
-| 🟡 | **Limited** | Connected, but DNS is broken or the network wants a sign-in. |
+| 🟡 | **Limited** | Connected, but DNS is broken, the network wants a sign-in, or Tailscale on this machine is down. |
 | 🟣 | **Reviving** | Switching Wi-Fi off and on right now (the icon animates). |
 | 🔴 | **Offline** | Still down. Retrying every 30 s. |
 | ⚪ | **Paused** | You paused it. Lifeline won't touch your Wi-Fi. |
@@ -142,6 +148,21 @@ the VPN is usually just reconnecting (or its kill switch is blocking traffic unt
 Lifeline shows *Waiting for ProtonVPN* and leaves Wi-Fi alone for `vpn_grace_secs` (60 s).
 If Wi-Fi itself drops, or the VPN still hasn't recovered after that, it revives Wi-Fi as usual,
 and after each attempt gives the VPN the same grace period to rebuild its tunnel before trying again.
+
+**When Wi-Fi is fine but Tailscale isn't:** every check that finds the internet working also asks the Tailscale
+client on this machine (`tailscale status`). If that says it isn't connected, Lifeline gives it time to sort itself
+out, then reports the problem in the dashboard, the tray, the log and a notification:
+
+| It says | What happened | What Lifeline does |
+|---|---|---|
+| **Service stopped** | Tailscale's service isn't running | Starts it after 90 s |
+| **Not responding** | The service runs but is frozen | Restarts it after 3 min (admin / root) |
+| **Not connected** | The client can't get through to Tailscale's servers | Restarts it after 5 min (admin / root), unless those servers are down or another device is connected through it |
+| **App not running** | Windows: Tailscale goes idle without its tray app, unless *Run unattended* is on | Tells you |
+| **Login expired**, **Needs approval** | Someone has to sign in, or approve the device | Tells you |
+| **Turned off**, **Signed out**, **Disabled**, **Other user** | Somebody chose that | Shows it, no alarm |
+
+If a fix doesn't help, it tries again after 5, 10, 20 and 40 minutes, then hourly. Set `fix_tailscale = false` to only be told.
 
 ## Screenshots
 
@@ -202,7 +223,7 @@ $ lifeline status
 ● Lifeline · Online · 6 ms
   Every check passing
   Wi-Fi       HomeNetwork-5G (wlP9s9)
-  Tailscale   reachable
+  Tailscale   connected
   Uptime      99.71% · 3 recoveries
   Dashboard   http://127.0.0.1:7878
 
@@ -220,7 +241,7 @@ sudo tailscale serve --bg 7878        # run on the Spark: HTTPS on your tailnet 
 
 | Command | |
 |---|---|
-| `lifeline status` | Status, Wi-Fi, Tailscale reachability and recent activity |
+| `lifeline status` | Status, Wi-Fi, Tailscale and recent activity |
 | `lifeline diagnose` | Read-only self-test (never touches Wi-Fi) |
 | `journalctl -u lifeline -f` | Live log |
 | `sudo ./uninstall.sh [--purge]` | Remove the service (`--purge` also deletes settings and logs) |
@@ -243,7 +264,8 @@ You can change everything from the **Settings** tab. The same values live in
 | `settle_secs` | `20` | How long to wait for Wi-Fi to come back after a revive |
 | `probe_timeout_ms` | `3000` | Timeout for each probe |
 | `tcp_targets` | Cloudflare, Google, Quad9 `:443` | Any one answering counts as online |
-| `check_tailscale` | `true` | Also check `controlplane.tailscale.com` |
+| `check_tailscale` | `true` | Also check Tailscale: its servers, and the client on this machine |
+| `fix_tailscale` | `true` | Start Tailscale's service if it stopped, restart it if it's stuck (restarting needs admin or root) |
 | `adapter_reset_every` | `3` | Every Nth attempt restarts the adapter (admin only, `0` = never) |
 | `vpn_grace_secs` | `60` | With a VPN on, how long to let it reconnect before touching Wi-Fi (`0` = off) |
 | `notifications` | `true` | Notifications for drops and recoveries (Windows toasts; journal / `notify-send` on Linux) |
@@ -278,6 +300,24 @@ A router that answers while the internet doesn't points to your provider.
 If the PC itself went down, the next start reads the event log and the last battery level it saw.
 That tells a normal shutdown or update restart apart from a crash, a power cut or a flat battery.
 Everything stays on your machine.
+</details>
+
+<details>
+<summary><b>The machine is on Wi-Fi, but Tailscale shows it as offline. Why?</b></summary>
+<br>
+Then the problem is Tailscale on that machine, not its connection. Lifeline's dashboard says which one:
+the service stopped or froze, the login expired (by default after 180 days), someone chose Disconnect, or on Windows
+the Tailscale app isn't running. For a PC nobody sits at, turn on <b>Run unattended</b> in Tailscale's preferences
+and turn off key expiry for it in Tailscale's admin console. On Windows, starting a stopped service works
+without admin rights, but restarting a stuck one only works if Lifeline runs as administrator.
+</details>
+
+<details>
+<summary><b>Will it turn Tailscale back on if I turn it off?</b></summary>
+<br>
+Not if you use Disconnect, sign out, run <code>tailscale down</code>, or disable its service: Lifeline
+leaves those alone. If you only stop the service, Lifeline starts it again. Pause Lifeline
+or set <code>fix_tailscale = false</code> to prevent that.
 </details>
 
 <details>
@@ -351,6 +391,7 @@ src/
   main.rs         picks the platform
   watchdog.rs     the state machine: check → suspect → revive → retry   (shared)
   probe.rs        parallel TCP / DNS / HTTP / Tailscale probes          (shared)
+  tailscale.rs    is Tailscale on this machine working?                 (shared)
   config.rs       config.toml                                           (shared)
   art.rs          procedural icon art (also used by build.rs for the .exe icon)
   win/
@@ -358,11 +399,13 @@ src/
     window.rs     the WebView2 app window + IPC
     wifi.rs       Wi-Fi radio toggle (WinRT), WLAN API, adapter restart
     sys.rs        autostart, notifications, single instance, network events
+    tailscale.rs  Tailscale's service and app
   linux/
     daemon.rs     `lifeline run | status | diagnose`
     server.rs     the web dashboard (std-only HTTP)
     wifi.rs       nmcli radio toggle / reconnect, ip link restart
     sys.rs        lock file, root check, ip monitor events
+    tailscale.rs  the tailscaled systemd service
 packaging/linux/  systemd unit, install.sh, uninstall.sh
 ui/               React + Tailwind + Bklit charts → dist/index.html
 ```

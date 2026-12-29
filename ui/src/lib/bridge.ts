@@ -48,6 +48,7 @@ export interface Settings {
   adapter_reset_every: number
   vpn_grace_secs: number
   check_tailscale: boolean
+  fix_tailscale: boolean
   notifications: boolean
 }
 export interface State {
@@ -56,7 +57,13 @@ export interface State {
   headline: string
   detail: string
   latencyMs: number | null
-  tailscaleOk: boolean | null
+  /** Tailscale on this machine; null when it isn't checked. */
+  tailscale: {
+    /** "off" = the user's choice (turned off, signed out), not a fault. */
+    level: "ok" | "warn" | "bad" | "off"
+    label: string
+    detail: string
+  } | null
   wifi: {
     ssid: string | null
     adapter: string
@@ -227,12 +234,12 @@ const demo = (() => {
     ev(26 * 60, "info", "Lifeline started. Checking every 15s."),
   ]
   let s: State = {
-    version: "1.3.0",
+    version: "1.5.0",
     mood: "online",
     headline: "Online · 14 ms",
     detail: "Every check passing",
     latencyMs: 14,
-    tailscaleOk: true,
+    tailscale: { level: "ok", label: "Connected", detail: "Other devices can reach this one." },
     wifi: {
       ssid: "HomeNetwork-5G",
       adapter: "Intel(R) Wi-Fi 6E AX211 160MHz",
@@ -257,6 +264,7 @@ const demo = (() => {
       adapter_reset_every: 3,
       vpn_grace_secs: 60,
       check_tailscale: true,
+      fix_tailscale: true,
       notifications: true,
     },
     autostart: true,
@@ -310,7 +318,7 @@ const demo = (() => {
         ...outages,
       ],
       latencyMs: null,
-      tailscaleOk: false,
+      tailscale: { level: "bad", label: "No internet", detail: "Tailscale can't connect until the internet is back." },
       attempts: 13,
       outageSecs: 372,
       nextRetrySecs: 18,
@@ -318,6 +326,19 @@ const demo = (() => {
         ...x,
         t: now - (a.length - 1 - i) * 15_000,
       })),
+    }
+  }
+
+  // ?tailscale=down previews a Tailscale problem while the internet works.
+  if (new URLSearchParams(location.search).get("tailscale") === "down") {
+    const detail = "Open Tailscale on this PC and sign in again. For a PC you can't get to, turn off key expiry for it in Tailscale's admin console."
+    s = {
+      ...s,
+      mood: "limited",
+      headline: "Online, but Tailscale's login has expired",
+      detail,
+      tailscale: { level: "bad", label: "Login expired", detail },
+      events: [ev(2, "bad", `Online, but Tailscale's login has expired. ${detail}`), ...events],
     }
   }
 

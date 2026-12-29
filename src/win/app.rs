@@ -101,6 +101,7 @@ fn diagnose() {
     out += &format!("wifi: {:#?}\n", wifi::primary());
     out += &format!("radio access: {:?}\n", wifi::radio_access());
     out += &format!("vpn: {:?}\n", crate::vpn::active());
+    out += &format!("tailscale: {:?}\n", crate::tailscale::check());
     {
         use crate::forensics::plat;
         let alias = wifi::primary().map(|w| w.alias).unwrap_or_default();
@@ -236,6 +237,7 @@ pub fn main() {
     // Menu.
     let m_headline = MenuItem::new("Lifeline · starting…", false, None);
     let m_wifi = MenuItem::new("Wi-Fi: —", false, None);
+    let m_tailscale = MenuItem::new("Tailscale: —", false, None);
     let m_last = MenuItem::new("Last check: —", false, None);
     let m_stats = MenuItem::new("Uptime —", false, None);
     let m_open = MenuItem::new("Open Lifeline", true, None);
@@ -250,6 +252,7 @@ pub fn main() {
     let _ = menu.append_items(&[
         &m_headline,
         &m_wifi,
+        &m_tailscale,
         &m_last,
         &m_stats,
         &PredefinedMenuItem::separator(),
@@ -298,6 +301,7 @@ pub fn main() {
                 mood = s.mood;
                 m_headline.set_text(format!("Lifeline · {}", s.headline));
                 m_wifi.set_text(&s.wifi);
+                m_tailscale.set_text(&s.tailscale);
                 m_last.set_text(&s.last_check);
                 m_stats.set_text(&s.stats);
                 m_pause.set_checked(s.mood == Mood::Paused);
