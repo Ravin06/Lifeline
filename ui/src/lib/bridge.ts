@@ -49,6 +49,7 @@ export interface Settings {
   vpn_grace_secs: number
   check_tailscale: boolean
   fix_tailscale: boolean
+  auto_update: boolean
   notifications: boolean
 }
 export interface State {
@@ -91,6 +92,8 @@ export interface State {
   /** Seconds left while Lifeline waits for the VPN to reconnect. */
   vpnWaitSecs?: number | null
   lastSession?: Gap | null
+  /** How keeping Lifeline up to date is going, when that's switched on. */
+  updateNote?: string | null
 }
 
 export type Command =
@@ -118,7 +121,12 @@ export const isDemo = typeof window !== "undefined" && !window.ipc && !isHttp
 async function poll() {
   try {
     const r = await fetch("api/state", { cache: "no-store" })
-    if (r.ok) window.__lifelineUpdate?.(await r.json())
+    if (!r.ok) return
+    const s: State | null = await r.json()
+    // The daemon updated itself: load the page that belongs to it.
+    const loaded = window.__LIFELINE_STATE__?.version
+    if (s && loaded && s.version !== loaded) location.reload()
+    else if (s) window.__lifelineUpdate?.(s)
   } catch {
     /* daemon restarting: try again on the next tick */
   }
@@ -234,7 +242,7 @@ const demo = (() => {
     ev(26 * 60, "info", "Lifeline started. Checking every 15s."),
   ]
   let s: State = {
-    version: "1.5.0",
+    version: "1.6.0",
     mood: "online",
     headline: "Online · 14 ms",
     detail: "Every check passing",
@@ -265,6 +273,7 @@ const demo = (() => {
       vpn_grace_secs: 60,
       check_tailscale: true,
       fix_tailscale: true,
+      auto_update: false,
       notifications: true,
     },
     autostart: true,

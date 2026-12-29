@@ -12,7 +12,9 @@ mod art;
 mod config;
 mod forensics;
 mod probe;
+mod run;
 mod tailscale;
+mod update;
 mod vpn;
 mod watchdog;
 

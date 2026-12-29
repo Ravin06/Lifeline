@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local};
@@ -13,6 +13,7 @@ use crate::config::{self, Config};
 use crate::forensics::{self, plat, Cause, Facts, Gap, Power};
 use crate::probe::{self, Health, Report};
 use crate::tailscale::{self, Fix, State as Ts};
+use crate::update;
 use crate::{sys, vpn, wifi};
 use serde_json::json;
 
@@ -49,6 +50,8 @@ pub struct Snapshot {
     pub stats: String,
     /// Full state for the app window, as JSON.
     pub json: String,
+    /// A new version has taken over: this copy has to exit.
+    pub quit: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -93,6 +96,18 @@ struct TsWatch {
     held_back: Option<&'static str>,
     /// The login expiry that was already warned about.
     expiry_warned: Option<i64>,
+}
+
+/// Keeping Lifeline itself up to date.
+#[derive(Default)]
+struct Updates {
+    /// When to look next; None = right away.
+    next: Option<Instant>,
+    job: Option<Receiver<Result<Option<update::Ready>, String>>>,
+    /// How that's going, for the settings page.
+    note: Option<String>,
+    /// The last failure, so the same one is logged only once.
+    failure: Option<String>,
 }
 
 /// Warn this long before Tailscale's login expires.
@@ -143,6 +158,9 @@ pub struct Watchdog {
     last_good_signal: Option<u8>,
     power: Power,
     ts: TsWatch,
+    updates: Updates,
+    /// A new version has taken over.
+    quit: bool,
     /// Whether the router answers ping/web while things are healthy. Some
     /// (campus, mesh, ISP-managed) routers never do, and then "the router
     /// didn't answer" during an outage proves nothing.
@@ -203,6 +221,8 @@ impl Watchdog {
             last_good_signal: None,
             power: Power::default(),
             ts: TsWatch::default(),
+            updates: Updates { next: Some(Instant::now() + update::FIRST), ..Default::default() },
+            quit: false,
             router_baseline: None,
             last_beat: None,
             gap: None,
@@ -334,7 +354,7 @@ impl Watchdog {
             if self.recoveries == 1 { "y" } else { "ies" }
         );
         let json = self.state_json(mood, &headline);
-        Snapshot { mood, headline, wifi, tailscale, last_check, stats, json }
+        Snapshot { mood, headline, wifi, tailscale, last_check, stats, json, quit: self.quit }
     }
 
     /// Everything the app window shows. Field names match `State` in
@@ -401,6 +421,7 @@ impl Watchdog {
             "events": events,
             "settings": self.cfg,
             "autostart": sys::autostart_enabled(),
+            "updateNote": self.updates.note,
             "platform": if cfg!(windows) { "windows" } else { "linux" },
             "host": hostname(),
             "dataDir": config::data_dir().display().to_string(),
@@ -425,6 +446,9 @@ impl Watchdog {
 
     pub fn run(mut self) {
         self.explain_previous_session();
+        if let Some((from, to)) = update::finish() {
+            self.on_updated(from, to);
+        }
         plat::watch_disconnects();
         self.publish();
         loop {
@@ -447,6 +471,9 @@ impl Watchdog {
                 Err(RecvTimeoutError::Timeout) => {
                     if Instant::now() >= self.next_check {
                         self.tick();
+                        if self.quit {
+                            return;
+                        }
                     } else {
                         self.publish();
                     }
@@ -657,6 +684,9 @@ impl Watchdog {
             self.learn_router();
             self.next_check = now + Duration::from_secs(self.cfg.check_interval_secs);
             self.watch_tailscale(&r);
+            if r.health == Health::Online {
+                self.auto_update();
+            }
             self.publish();
             return;
         }
@@ -879,6 +909,73 @@ impl Watchdog {
         }
         self.ts.next_fix = Some(Instant::now() + wait);
         self.next_check = Instant::now() + Duration::from_secs(5);
+    }
+
+    // ---- updating Lifeline itself ---------------------------------------------
+
+    /// Runs after every check that found the internet working, so an update
+    /// never gets in the way of a rescue.
+    fn auto_update(&mut self) {
+        if !self.cfg.auto_update {
+            self.updates = Updates::default();
+            return;
+        }
+        let Some(job) = &self.updates.job else {
+            if self.updates.next.is_none_or(|t| Instant::now() >= t) {
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(update::fetch());
+                });
+                self.updates.job = Some(rx);
+                self.updates.note = Some("Looking for a new version…".into());
+                self.next_check = self.next_check.min(Instant::now() + Duration::from_secs(5));
+            }
+            return;
+        };
+        let result = match job.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("the check stopped unexpectedly".into()),
+            Ok(r) => r,
+        };
+        self.updates.job = None;
+        match result {
+            Ok(None) => {
+                self.updates.next = Some(Instant::now() + update::EVERY);
+                self.updates.note = Some(format!("Up to date, checked at {}", Local::now().format("%H:%M")));
+                self.updates.failure = None;
+            }
+            Ok(Some(new)) => {
+                self.event("info", format!("Updating Lifeline from {} to {}.", update::Version::current(), new.version));
+                // On purpose, so the next start doesn't report a crash.
+                forensics::beat(self.power, true);
+                match update::install(&new) {
+                    Ok(()) => self.quit = true,
+                    Err(e) => self.update_failed(e),
+                }
+            }
+            Err(e) => self.update_failed(e),
+        }
+    }
+
+    fn update_failed(&mut self, e: String) {
+        self.updates.next = Some(Instant::now() + update::RETRY);
+        self.updates.note = Some(format!("Couldn't update: {e}"));
+        if self.updates.failure.as_ref() != Some(&e) {
+            self.event("warn", format!("Couldn't update Lifeline: {e}."));
+            self.updates.failure = Some(e);
+        }
+    }
+
+    /// The first start after an update.
+    fn on_updated(&mut self, from: update::Version, to: update::Version) {
+        if to != update::Version::current() {
+            self.event("warn", format!("The update to {to} didn't go through. Still on {}.", env!("CARGO_PKG_VERSION")));
+            return;
+        }
+        self.event("ok", format!("Lifeline updated itself from {from} to {to}."));
+        if self.cfg.notifications {
+            sys::notify("Lifeline was updated", &format!("Now on version {to}."));
+        }
     }
 
     fn begin_outage(&mut self, r: &Report) {

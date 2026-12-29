@@ -24,11 +24,18 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APP_NAME: &str = "Lifeline";
 pub const APP_ID: &str = "Lifeline.NetworkWatchdog";
 
+/// Debug builds only: run beside the installed Lifeline for testing, without
+/// touching its lock, its autostart entry or its notification settings.
+fn sandboxed() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("LIFELINE_SANDBOX").is_some()
+}
+
 /// Returns false if another copy of Lifeline is already running.
 pub fn claim_single_instance() -> bool {
     unsafe {
         // The handle is kept open for the life of the process on purpose.
-        let _ = CreateMutexW(None, true, w!("Local\\LifelineNetworkWatchdog"));
+        let name = if sandboxed() { w!("Local\\LifelineSandbox") } else { w!("Local\\LifelineNetworkWatchdog") };
+        let _ = CreateMutexW(None, true, name);
         GetLastError() != ERROR_ALREADY_EXISTS
     }
 }
@@ -46,6 +53,9 @@ pub fn signal_show_window() {
 
 /// Calls `f` whenever another launch of Lifeline asks for the window.
 pub fn listen_for_show_window(f: impl Fn() + Send + 'static) {
+    if sandboxed() {
+        return;
+    }
     std::thread::spawn(move || unsafe {
         let Ok(h) = CreateEventW(None, false, false, SHOW_EVENT) else { return };
         loop {
@@ -85,6 +95,9 @@ pub fn set_autostart(on: bool) -> std::io::Result<()> {
 
 /// If autostart is on but points at an older location of the exe, update it.
 pub fn refresh_autostart_path() {
+    if sandboxed() {
+        return;
+    }
     if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN_KEY) {
         if let Ok(v) = k.get_value::<String, _>(APP_NAME) {
             if v != exe_command() {
@@ -97,6 +110,9 @@ pub fn refresh_autostart_path() {
 /// Registers an AppUserModelID so notifications show "Lifeline" with its
 /// own icon instead of "Windows PowerShell".
 pub fn register_notification_identity(icon_path: &Path) {
+    if sandboxed() {
+        return;
+    }
     if let Ok((key, _)) =
         RegKey::predef(HKEY_CURRENT_USER).create_subkey(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))
     {

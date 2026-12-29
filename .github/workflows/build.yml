@@ -54,6 +54,14 @@ jobs:
         run: |
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target/release/lifeline.exe dist/Lifeline.exe
+      # Lifeline updates itself only to a program that starts and reports the
+      # version of its release, so a mismatch here would strand everyone.
+      - name: Check the version it reports
+        shell: bash
+        run: |
+          want=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$(./dist/Lifeline.exe --version | tr -d '\r')" = "lifeline $want"
+          [[ "$GITHUB_REF" != refs/tags/v* || "$GITHUB_REF_NAME" == "v$want" ]]
       - uses: actions/upload-artifact@v4
         with:
           name: windows

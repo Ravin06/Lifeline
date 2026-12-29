@@ -163,6 +163,11 @@ fn preview_window() {
 }
 
 pub fn main() {
+    // The updater runs a new version with this to see that it works.
+    if std::env::args().any(|a| a == "--version") {
+        println!("lifeline {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if std::env::args().any(|a| a == "--diagnose") {
         diagnose();
         return;
@@ -171,6 +176,7 @@ pub fn main() {
         preview_window();
         return;
     }
+    super::update::wait_for_old_version();
     if !sys::claim_single_instance() {
         // Already running: ask that copy to show its window instead.
         sys::signal_show_window();
@@ -290,6 +296,12 @@ pub fn main() {
                     .ok();
                 show_window = !start_hidden;
             }
+            Event::UserEvent(UserEvent::Status(s)) if s.quit => {
+                app.take();
+                tray.take();
+                *control_flow = ControlFlow::Exit;
+                return;
+            }
             Event::UserEvent(UserEvent::Status(s)) => {
                 if let Some(t) = &tray {
                     if s.mood != mood && s.mood != Mood::Reviving {
@@ -407,6 +419,8 @@ pub fn main() {
                 }
             }
         }
+
+        super::update::WINDOW_OPEN.store(app.is_some(), std::sync::atomic::Ordering::SeqCst);
 
         // Animate the tray icon while a revive attempt is running.
         if mood == Mood::Reviving {

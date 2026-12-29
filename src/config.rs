@@ -36,6 +36,9 @@ pub struct Config {
     /// through a VPN reconnect only makes the VPN client fail and complain.
     /// 0 turns this off.
     pub vpn_grace_secs: u64,
+    /// Install new versions of Lifeline from GitHub by itself. Off unless
+    /// switched on.
+    pub auto_update: bool,
     /// Show Windows notifications when the connection drops or comes back.
     pub notifications: bool,
     /// Linux only: where the web dashboard listens. Keep it on 127.0.0.1 and
@@ -57,6 +60,7 @@ impl Default for Config {
             fix_tailscale: true,
             adapter_reset_every: 3,
             vpn_grace_secs: 60,
+            auto_update: false,
             notifications: true,
             dashboard_addr: "127.0.0.1:7878".into(),
         }
@@ -77,6 +81,7 @@ const HEADER: &str = "\
 # fix_tailscale             start Tailscale's service if it stopped, restart it if it's stuck (restart needs admin)
 # adapter_reset_every       every Nth attempt also restarts the adapter (needs admin; 0 = never)
 # vpn_grace_secs            with a VPN on, wait this long for it to reconnect before touching Wi-Fi (0 = off)
+# auto_update               install new versions of Lifeline from GitHub by itself
 # notifications             show Windows notifications
 # dashboard_addr            Linux: where the web dashboard listens (default 127.0.0.1:7878)
 

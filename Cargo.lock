@@ -1239,6 +1239,7 @@ dependencies = [
  "ico",
  "serde",
  "serde_json",
+ "sha2",
  "tao",
  "tauri-winrt-notification",
  "toml",

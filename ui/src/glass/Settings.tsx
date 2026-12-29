@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { Bell, Check, Clock, FileText, Hourglass, Power, RefreshCw, RotateCcw, Shield, ShieldCheck, Timer, Wrench, Zap } from "lucide-react"
+import { Bell, Check, Clock, CloudDownload, FileText, Hourglass, Power, RefreshCw, RotateCcw, Shield, ShieldCheck, Timer, Wrench, Zap } from "lucide-react"
 
 import { send, type Settings, type State } from "@/lib/bridge"
 import { Capsule, IconTile, ListRow, Panel, SYS, Stepper, Switch } from "./kit"
@@ -135,6 +135,12 @@ export function GlassSettings({ s }: { s: State }) {
               title="Notifications"
               subtitle="Tell me when the connection drops and comes back"
               trailing={<Switch label="Notifications" value={v.notifications} onChange={(x) => set("notifications", x)} />}
+            />
+            <ListRow
+              icon={<IconTile color={SYS.blue}><CloudDownload /></IconTile>}
+              title="Update automatically"
+              subtitle={(v.auto_update && s.settings.auto_update && s.updateNote) || "Install new versions from GitHub by itself"}
+              trailing={<Switch label="Update automatically" value={v.auto_update} onChange={(x) => set("auto_update", x)} />}
             />
             {linux ? (
               <ListRow

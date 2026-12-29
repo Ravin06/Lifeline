@@ -11,7 +11,6 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -19,6 +18,7 @@ use serde::Deserialize;
 
 #[cfg(target_os = "linux")]
 use crate::linux::tailscale as plat;
+use crate::run::{run, Outcome};
 #[cfg(windows)]
 use crate::win::tailscale as plat;
 
@@ -162,15 +162,6 @@ impl From<State> for Status {
     }
 }
 
-/// How the `tailscale` command went.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Cli {
-    Missing,
-    TimedOut,
-    Failed(String),
-    Answered(String),
-}
-
 /// What the OS says about Tailscale's service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Service {
@@ -227,8 +218,8 @@ fn parse(json: &str) -> Option<Status> {
 
 /// Puts the client's answer and the OS's view of the service together.
 /// `app_running` is None where Tailscale doesn't depend on an app.
-fn classify(cli: Cli, service: impl FnOnce() -> Service, app_running: impl FnOnce() -> Option<bool>) -> Status {
-    if let Cli::Answered(json) = &cli {
+fn classify(cli: Outcome, service: impl FnOnce() -> Service, app_running: impl FnOnce() -> Option<bool>) -> Status {
+    if let Outcome::Answered(json) = &cli {
         if let Some(mut st) = parse(json) {
             if st.state == State::Offline && app_running() == Some(false) {
                 st.state = State::AppClosed;
@@ -236,7 +227,7 @@ fn classify(cli: Cli, service: impl FnOnce() -> Service, app_running: impl FnOnc
             return st;
         }
     }
-    if let Cli::Failed(e) = &cli {
+    if let Outcome::Failed(e) = &cli {
         if e.contains("already in use") || e.contains("running in server mode") {
             return State::OtherUser.into();
         }
@@ -244,7 +235,7 @@ fn classify(cli: Cli, service: impl FnOnce() -> Service, app_running: impl FnOnc
     match service() {
         Service::Stopped => State::ServiceStopped,
         Service::Disabled => State::ServiceDisabled,
-        _ if cli == Cli::Missing => State::NotInstalled,
+        _ if cli == Outcome::Missing => State::NotInstalled,
         Service::Running => State::NotResponding,
         // The client is there but the OS knows no service for it: leftovers
         // of an uninstall on Windows, or a hand-started daemon on Linux.
@@ -277,7 +268,7 @@ fn ask() -> Status {
         // Cheap here, and saves waiting for a client that can't answer.
         let s = plat::service();
         if s != Service::Running {
-            return classify(Cli::Failed(String::new()), || s, plat::app_running);
+            return classify(Outcome::Failed(String::new()), || s, plat::app_running);
         }
     }
     classify(cli(&["status", "--json", "--peers=false"]), plat::service, plat::app_running)
@@ -288,7 +279,7 @@ fn ask() -> Status {
 /// restart would cut them (and any Tailscale SSH session).
 pub fn in_use() -> bool {
     match cli(&["status", "--json"]) {
-        Cli::Answered(json) => any_active_peer(&json),
+        Outcome::Answered(json) => any_active_peer(&json),
         _ => false,
     }
 }
@@ -336,49 +327,10 @@ pub fn backoff(n: u32) -> Duration {
     Duration::from_secs(60 * (5u64 << n.saturating_sub(1).min(4)).min(60))
 }
 
-fn cli(args: &[&str]) -> Cli {
+fn cli(args: &[&str]) -> Outcome {
     match plat::command() {
         Some(mut c) => run(c.args(args), CLI_TIMEOUT),
-        None => Cli::Missing,
-    }
-}
-
-/// Runs a command, but never longer than `timeout`.
-pub fn run(cmd: &mut Command, timeout: Duration) -> Cli {
-    let child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-    let mut child = match child {
-        Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Cli::Missing,
-        Err(e) => return Cli::Failed(e.to_string()),
-    };
-    // Read on threads, so a full pipe can't block the child.
-    fn drain(r: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut r) = r {
-                let _ = r.read_to_end(&mut buf);
-            }
-            String::from_utf8_lossy(&buf).into_owned()
-        })
-    }
-    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Cli::TimedOut;
-            }
-        }
-    };
-    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
-    if status.success() {
-        Cli::Answered(out)
-    } else {
-        Cli::Failed(err.trim().to_string())
+        None => Outcome::Missing,
     }
 }
 
@@ -394,7 +346,7 @@ mod tests {
         )
     }
     fn state_of(json: String) -> State {
-        classify(Cli::Answered(json), || unreachable!("the client answered"), || Some(true)).state
+        classify(Outcome::Answered(json), || unreachable!("the client answered"), || Some(true)).state
     }
 
     #[test]
@@ -423,7 +375,7 @@ mod tests {
 
     #[test]
     fn closed_app_explains_offline_only() {
-        let app = |json: String| classify(Cli::Answered(json), || Service::Running, || Some(false)).state;
+        let app = |json: String| classify(Outcome::Answered(json), || Service::Running, || Some(false)).state;
         assert_eq!(app(status("NoState", true, false)), State::AppClosed);
         assert_eq!(app(status("Running", true, true)), State::Connected); // "Run unattended"
         assert_eq!(app(status("Stopped", true, false)), State::TurnedOff);
@@ -431,17 +383,17 @@ mod tests {
 
     #[test]
     fn asks_the_service_when_the_client_is_silent() {
-        let with = |cli: Cli, s: Service| classify(cli, || s, || None).state;
-        let dead = || Cli::Failed("failed to connect to local tailscaled; it doesn't appear to be running".into());
+        let with = |cli: Outcome, s: Service| classify(cli, || s, || None).state;
+        let dead = || Outcome::Failed("failed to connect to local tailscaled; it doesn't appear to be running".into());
         assert_eq!(with(dead(), Service::Stopped), State::ServiceStopped);
         assert_eq!(with(dead(), Service::Disabled), State::ServiceDisabled);
         assert_eq!(with(dead(), Service::Running), State::NotResponding);
-        assert_eq!(with(Cli::TimedOut, Service::Running), State::NotResponding);
-        assert_eq!(with(Cli::TimedOut, Service::Stopped), State::ServiceStopped);
-        assert_eq!(with(Cli::Missing, Service::Missing), State::NotInstalled);
-        assert_eq!(with(Cli::Answered("garbage".into()), Service::Running), State::NotResponding);
+        assert_eq!(with(Outcome::TimedOut, Service::Running), State::NotResponding);
+        assert_eq!(with(Outcome::TimedOut, Service::Stopped), State::ServiceStopped);
+        assert_eq!(with(Outcome::Missing, Service::Missing), State::NotInstalled);
+        assert_eq!(with(Outcome::Answered("garbage".into()), Service::Running), State::NotResponding);
         let busy = r#"Tailscale already in use ("PC\\ana"); connection from "PC\\ben" not allowed"#;
-        assert_eq!(with(Cli::Failed(busy.into()), Service::Running), State::OtherUser);
+        assert_eq!(with(Outcome::Failed(busy.into()), Service::Running), State::OtherUser);
     }
 
     #[test]
@@ -459,15 +411,5 @@ mod tests {
         }
         let mins: Vec<u64> = (1..8).map(|n| backoff(n).as_secs() / 60).collect();
         assert_eq!(mins, [5, 10, 20, 40, 60, 60, 60]);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_frozen_command_is_cut_off() {
-        let t = Instant::now();
-        assert_eq!(run(Command::new("sleep").arg("30"), Duration::from_millis(200)), Cli::TimedOut);
-        assert!(t.elapsed() < Duration::from_secs(5));
-        assert_eq!(run(&mut Command::new("/no/such/program"), Duration::from_secs(1)), Cli::Missing);
-        assert_eq!(run(Command::new("echo").arg("hi"), Duration::from_secs(5)), Cli::Answered("hi\n".into()));
     }
 }

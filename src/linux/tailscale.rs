@@ -4,7 +4,8 @@
 use std::process::Command;
 use std::time::Duration;
 
-use crate::tailscale::{run, Cli, Service};
+use crate::run::{run, Outcome};
+use crate::tailscale::Service;
 
 /// The packages from tailscale.com and most distros, then the snap.
 const UNITS: [&str; 2] = ["tailscaled.service", "snap.tailscale.tailscaled.service"];
@@ -23,7 +24,7 @@ pub fn command() -> Option<Command> {
     Some(c)
 }
 
-fn systemctl(args: &[&str], timeout: Duration) -> Cli {
+fn systemctl(args: &[&str], timeout: Duration) -> Outcome {
     run(Command::new("systemctl").arg("--no-ask-password").args(args).env("LC_ALL", "C"), timeout)
 }
 
@@ -31,7 +32,7 @@ fn systemctl(args: &[&str], timeout: Duration) -> Cli {
 fn unit() -> Option<(&'static str, Service)> {
     UNITS.into_iter().find_map(|u| {
         match systemctl(&["show", "-p", "LoadState,ActiveState,UnitFileState", u], Duration::from_secs(5)) {
-            Cli::Answered(out) => parse_unit(&out).map(|s| (u, s)),
+            Outcome::Answered(out) => parse_unit(&out).map(|s| (u, s)),
             _ => None,
         }
     })
@@ -60,10 +61,10 @@ pub fn app_running() -> Option<bool> {
 fn control(verb: &str) -> Result<(), String> {
     let (unit, _) = unit().ok_or("no tailscaled service found in systemd")?;
     match systemctl(&[verb, unit], Duration::from_secs(60)) {
-        Cli::Answered(_) => Ok(()),
-        Cli::Failed(e) => Err(e),
-        Cli::TimedOut => Err(format!("`systemctl {verb} {unit}` didn't finish within a minute")),
-        Cli::Missing => Err("systemctl not found".into()),
+        Outcome::Answered(_) => Ok(()),
+        Outcome::Failed(e) => Err(e),
+        Outcome::TimedOut => Err(format!("`systemctl {verb} {unit}` didn't finish within a minute")),
+        Outcome::Missing => Err("systemctl not found".into()),
     }
 }
 

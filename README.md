@@ -76,6 +76,10 @@ handing out addresses, or the router is fine and your provider is down.
 And if Lifeline itself was cut off, it explains the gap when it starts again: a shutdown,
 a Windows Update restart, a crash, or a battery that ran flat.
 
+### ⬆️ Updates itself, if you want
+Switch on **Update automatically** and Lifeline installs new versions by itself, so machines you can't
+get to stay current. Off by default.
+
 ### 🫀 Lives in the tray
 A heartbeat icon that changes colour, and animates while it's reviving.
 Windows notifications tell you when the connection drops and when it's back.
@@ -199,6 +203,8 @@ If a fix doesn't help, it tries again after 5, 10, 20 and 40 minutes, then hourl
 > For example, create a Task Scheduler task with *Run with highest privileges*
 > that runs `Lifeline.exe --tray` at log on.
 
+To update, quit Lifeline from the tray and run the new `Lifeline.exe`, or switch on **Update automatically** under **Settings**.
+
 Requires Windows 10 or 11 with the WebView2 runtime. Windows 11 includes it, and
 most Windows 10 PCs already have it.
 
@@ -217,6 +223,7 @@ sudo ./install.sh
 ```
 
 That installs `/usr/local/bin/lifeline`, starts the `lifeline` service and enables it at boot.
+Run the same commands again to update, or switch on **Update automatically** in the dashboard's **Settings**.
 
 ```console
 $ lifeline status
@@ -268,6 +275,7 @@ You can change everything from the **Settings** tab. The same values live in
 | `fix_tailscale` | `true` | Start Tailscale's service if it stopped, restart it if it's stuck (restarting needs admin or root) |
 | `adapter_reset_every` | `3` | Every Nth attempt restarts the adapter (admin only, `0` = never) |
 | `vpn_grace_secs` | `60` | With a VPN on, how long to let it reconnect before touching Wi-Fi (`0` = off) |
+| `auto_update` | `false` | Install new versions of Lifeline from GitHub by itself |
 | `notifications` | `true` | Notifications for drops and recoveries (Windows toasts; journal / `notify-send` on Linux) |
 | `dashboard_addr` | `127.0.0.1:7878` | Linux: where the web dashboard listens |
 
@@ -345,6 +353,22 @@ adapter, Lifeline logs the outage but doesn't toggle anything.
 </details>
 
 <details>
+<summary><b>How do automatic updates work?</b></summary>
+<br>
+They're off until you switch on <b>Update automatically</b>. Then Lifeline asks GitHub for the latest release every
+6 hours, but only while the connection is healthy and Lifeline isn't paused. If there's a newer version, it downloads
+it over HTTPS, compares it with the release's <code>SHA256SUMS.txt</code>, and starts it once to make sure it runs on this machine.
+Only then does it replace itself and restart, which takes a few seconds. If anything goes wrong before that, the old version keeps
+running and the reason is in the log.
+<br><br>
+On Windows it replaces <code>Lifeline.exe</code> where it is, so that folder has to be writable. On Linux it runs the new release's
+<code>install.sh</code>, so it only works for the service that script set up. Your settings are kept.
+<br><br>
+The checksum catches broken downloads. It can't protect you if someone takes over this GitHub repository, so leave updates off
+if you'd rather look at each release first.
+</details>
+
+<details>
 <summary><b>Is the Linux dashboard safe to expose?</b></summary>
 <br>
 By default it only listens on <code>127.0.0.1</code>. It answers only requests addressed to
@@ -393,6 +417,8 @@ src/
   probe.rs        parallel TCP / DNS / HTTP / Tailscale probes          (shared)
   tailscale.rs    is Tailscale on this machine working?                 (shared)
   config.rs       config.toml                                           (shared)
+  update.rs       finds, downloads and checks new versions of Lifeline   (shared)
+  run.rs          runs other programs with a time limit                 (shared)
   art.rs          procedural icon art (also used by build.rs for the .exe icon)
   win/
     app.rs        tray icon, menu, event loop
@@ -400,12 +426,14 @@ src/
     wifi.rs       Wi-Fi radio toggle (WinRT), WLAN API, adapter restart
     sys.rs        autostart, notifications, single instance, network events
     tailscale.rs  Tailscale's service and app
+    update.rs     swaps Lifeline.exe for the new one
   linux/
     daemon.rs     `lifeline run | status | diagnose`
     server.rs     the web dashboard (std-only HTTP)
     wifi.rs       nmcli radio toggle / reconnect, ip link restart
     sys.rs        lock file, root check, ip monitor events
     tailscale.rs  the tailscaled systemd service
+    update.rs     runs the new release's install.sh
 packaging/linux/  systemd unit, install.sh, uninstall.sh
 ui/               React + Tailwind + Bklit charts → dist/index.html
 ```
